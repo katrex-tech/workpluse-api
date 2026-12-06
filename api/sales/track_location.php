@@ -20,6 +20,45 @@ require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth_check.php';
 
 $userId = getAuthenticatedUserId();
+
+// 1. Enforce punch-in attendance requirement for location tracking
+try {
+    $attStmt = $pdo->prepare('
+        SELECT id, punch_in, punch_out, status
+        FROM attendance
+        WHERE user_id = :uid AND date = CURDATE()
+        ORDER BY id DESC
+        LIMIT 1
+    ');
+    $attStmt->execute(['uid' => $userId]);
+    $activePunch = $attStmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$activePunch || empty($activePunch['punch_in'])) {
+        sendJsonResponse([
+            'status' => 'error',
+            'error_code' => 'NOT_PUNCHED_IN',
+            'message' => 'Location tracking is inactive. You must punch in to begin tracking.',
+            'data' => [
+                'is_punched_in' => false,
+            ],
+        ], 403);
+    }
+
+    if (!empty($activePunch['punch_out'])) {
+        sendJsonResponse([
+            'status' => 'error',
+            'error_code' => 'NOT_PUNCHED_IN',
+            'message' => 'Location tracking has stopped because you have punched out for today.',
+            'data' => [
+                'is_punched_in' => false,
+                'punch_out' => $activePunch['punch_out'],
+            ],
+        ], 403);
+    }
+} catch (PDOException $e) {
+    error_log('track_location attendance verification error: ' . $e->getMessage());
+}
+
 $rawBody = file_get_contents('php://input');
 
 try {
@@ -65,6 +104,14 @@ try {
         $bat = isset($loc['battery_level']) ? (int)$loc['battery_level'] : (isset($loc['battery']) ? (int)$loc['battery'] : null);
         $isMock = !empty($loc['is_mock']) ? 1 : 0;
         $recAt = !empty($loc['recorded_at']) ? $loc['recorded_at'] : date('Y-m-d H:i:s');
+
+        // Discard any breadcrumb recorded prior to punch-in or after punch-out
+        if (!empty($activePunch['punch_in']) && $recAt < $activePunch['punch_in']) {
+            continue;
+        }
+        if (!empty($activePunch['punch_out']) && $recAt > $activePunch['punch_out']) {
+            continue;
+        }
 
         $stmt->execute([
             'uid' => $userId,

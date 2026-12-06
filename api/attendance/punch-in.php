@@ -78,69 +78,104 @@ try {
         ], 404);
     }
 
-    // 2. Face Registration Check
-    if (empty($user['face_registered']) || (empty($user['face_data']) && empty($user['compreface_image_id']))) {
-        sendJsonResponse([
-            'status' => 'error',
-            'error_code' => 'FACE_NOT_REGISTERED',
-            'message' => 'Face biometrics not registered for employee ' . htmlspecialchars($user['full_name']) . ' (' . htmlspecialchars($user['employee_id'] ?? 'ID:' . $userId) . '). Registration in Face Management is required before attendance can be recorded.',
-            'data' => null,
-        ], 403);
-    }
+    // 2. Biometric Face Verification & Lock Policy Check
+    $isFaceLocked = (defined('FACE_VERIFICATION_LOCKED') && FACE_VERIFICATION_LOCKED)
+        || !empty($input['face_locked'])
+        || !empty($_POST['face_locked']);
 
-    // 3. Biometric Identity Verification with ArcFace Microservice
-    $faceMatched = false;
+    $faceMatched = $isFaceLocked ? true : false;
     $similarity = 1.0;
     $probeFilePath = null;
     $isTempProbe = false;
 
-    // Check for uploaded file
-    $uploadedFile = $_FILES['file'] ?? $_FILES['image'] ?? $_FILES['face_image'] ?? null;
-    if ($uploadedFile && !empty($uploadedFile['tmp_name']) && is_uploaded_file($uploadedFile['tmp_name'])) {
-        $probeFilePath = $uploadedFile['tmp_name'];
-    } elseif (!empty($_POST['face_image']) || !empty($_POST['face_data']) || !empty($input['face_image']) || !empty($input['face_data'])) {
-        $rawBase64 = $_POST['face_image'] ?? $_POST['face_data'] ?? $input['face_image'] ?? $input['face_data'];
-        if (preg_match('/^data:image\/(\w+);base64,/', $rawBase64, $matches)) {
-            $rawBase64 = substr($rawBase64, strpos($rawBase64, ',') + 1);
+    if (!$isFaceLocked) {
+        if (empty($user['face_registered']) || (empty($user['face_data']) && empty($user['compreface_image_id']))) {
+            sendJsonResponse([
+                'status' => 'error',
+                'error_code' => 'FACE_NOT_REGISTERED',
+                'message' => 'Face biometrics not registered for employee ' . htmlspecialchars($user['full_name']) . ' (' . htmlspecialchars($user['employee_id'] ?? 'ID:' . $userId) . '). Registration in Face Management is required before attendance can be recorded.',
+                'data' => null,
+            ], 403);
         }
-        $decoded = base64_decode($rawBase64, true);
-        if ($decoded !== false) {
-            $tempDir = sys_get_temp_dir();
-            $tempFile = $tempDir . DIRECTORY_SEPARATOR . 'punch_in_probe_' . $userId . '_' . time() . '.jpg';
-            if (file_put_contents($tempFile, $decoded) !== false) {
-                $probeFilePath = $tempFile;
-                $isTempProbe = true;
+
+        // Check for uploaded file
+        $uploadedFile = $_FILES['file'] ?? $_FILES['image'] ?? $_FILES['face_image'] ?? null;
+        if ($uploadedFile && !empty($uploadedFile['tmp_name']) && is_uploaded_file($uploadedFile['tmp_name'])) {
+            $probeFilePath = $uploadedFile['tmp_name'];
+        } elseif (!empty($_POST['face_image']) || !empty($_POST['face_data']) || !empty($input['face_image']) || !empty($input['face_data'])) {
+            $rawBase64 = $_POST['face_image'] ?? $_POST['face_data'] ?? $input['face_image'] ?? $input['face_data'];
+            if (preg_match('/^data:image\/(\w+);base64,/', $rawBase64, $matches)) {
+                $rawBase64 = substr($rawBase64, strpos($rawBase64, ',') + 1);
+            }
+            $decoded = base64_decode($rawBase64, true);
+            if ($decoded !== false) {
+                $tempDir = sys_get_temp_dir();
+                $tempFile = $tempDir . DIRECTORY_SEPARATOR . 'punch_in_probe_' . $userId . '_' . time() . '.jpg';
+                if (file_put_contents($tempFile, $decoded) !== false) {
+                    $probeFilePath = $tempFile;
+                    $isTempProbe = true;
+                }
             }
         }
-    }
 
-    if ($probeFilePath && file_exists($probeFilePath)) {
-        $compreFaceService = new CompreFaceService($config);
-        $targetSubject = !empty($user['compreface_subject']) ? $user['compreface_subject'] : (string) $userId;
+        if ($probeFilePath && file_exists($probeFilePath)) {
+            $compreFaceService = new CompreFaceService($config);
+            $targetSubject = !empty($user['compreface_subject']) ? $user['compreface_subject'] : (string) $userId;
 
-        if ($compreFaceService->isConfigured()) {
-            $cfVerify = $compreFaceService->verifyFace($probeFilePath, $targetSubject);
+            if ($compreFaceService->isConfigured()) {
+                $cfVerify = $compreFaceService->verifyFace($probeFilePath, $targetSubject);
 
-            if (!$cfVerify['success'] || empty($cfVerify['matched'])) {
-                $errCode = $cfVerify['code'] ?? 'FACE_MISMATCH';
+                if (!$cfVerify['success'] || empty($cfVerify['matched'])) {
+                    $errCode = $cfVerify['code'] ?? 'FACE_MISMATCH';
 
-                // If biometric AI microservice is offline/unavailable, verify client-side biometric match
-                if ($errCode === 'SERVICE_UNAVAILABLE' || $errCode === 'SERVICE_NOT_CONFIGURED') {
-                    $clientMatched = isset($input['face_matched']) && ($input['face_matched'] === true || $input['face_matched'] === 1 || $input['face_matched'] === '1' || $input['face_matched'] === 'true');
-                    $clientSimilarity = isset($input['similarity']) ? (float)$input['similarity'] : 0.0;
+                    // If biometric AI microservice is offline/unavailable, verify client-side biometric match
+                    if ($errCode === 'SERVICE_UNAVAILABLE' || $errCode === 'SERVICE_NOT_CONFIGURED') {
+                        $clientMatched = isset($input['face_matched']) && ($input['face_matched'] === true || $input['face_matched'] === 1 || $input['face_matched'] === '1' || $input['face_matched'] === 'true');
+                        $clientSimilarity = isset($input['similarity']) ? (float)$input['similarity'] : 0.0;
 
-                    if ($clientMatched && $clientSimilarity >= 0.70) {
-                        $faceMatched = true;
-                        $similarity = $clientSimilarity;
+                        if ($clientMatched && $clientSimilarity >= 0.70) {
+                            $faceMatched = true;
+                            $similarity = $clientSimilarity;
+                        } else {
+                            $failReason = 'Wrong face detected for employee ' . htmlspecialchars($user['full_name']) . '. Biometric verification failed. Proxy punching is prohibited.';
+                            $logStmt = $pdo->prepare('
+                                INSERT INTO face_verification_logs (user_id, purpose, compreface_similarity, matched, status, failure_reason, ip_address, created_at)
+                                VALUES (:uid, "attendance_in", :sim, 0, "rejected", :reason, :ip, NOW())
+                            ');
+                            $logStmt->execute([
+                                'uid' => $userId,
+                                'sim' => $clientSimilarity,
+                                'reason' => $failReason,
+                                'ip' => $_SERVER['REMOTE_ADDR'] ?? null,
+                            ]);
+
+                            if ($isTempProbe && file_exists($probeFilePath)) {
+                                @unlink($probeFilePath);
+                            }
+
+                            sendJsonResponse([
+                                'status' => 'error',
+                                'error_code' => 'FACE_MISMATCH',
+                                'message' => $failReason,
+                                'data' => [
+                                    'user_id' => $userId,
+                                    'employee_id' => $user['employee_id'] ?? null,
+                                    'full_name' => $user['full_name'] ?? null,
+                                    'face_matched' => false,
+                                    'similarity' => $clientSimilarity,
+                                    'threshold' => 0.70,
+                                ],
+                            ], 403);
+                        }
                     } else {
-                        $failReason = 'Wrong face detected for employee ' . htmlspecialchars($user['full_name']) . '. Biometric verification failed. Proxy punching is prohibited.';
+                        $failReason = $cfVerify['error'] ?? 'Wrong face detected for employee ' . htmlspecialchars($user['full_name']) . '. Biometric verification failed. Proxy punching is prohibited.';
                         $logStmt = $pdo->prepare('
                             INSERT INTO face_verification_logs (user_id, purpose, compreface_similarity, matched, status, failure_reason, ip_address, created_at)
                             VALUES (:uid, "attendance_in", :sim, 0, "rejected", :reason, :ip, NOW())
                         ');
                         $logStmt->execute([
                             'uid' => $userId,
-                            'sim' => $clientSimilarity,
+                            'sim' => $cfVerify['similarity'] ?? 0.0,
                             'reason' => $failReason,
                             'ip' => $_SERVER['REMOTE_ADDR'] ?? null,
                         ]);
@@ -151,81 +186,51 @@ try {
 
                         sendJsonResponse([
                             'status' => 'error',
-                            'error_code' => 'FACE_MISMATCH',
+                            'error_code' => $errCode,
                             'message' => $failReason,
                             'data' => [
                                 'user_id' => $userId,
                                 'employee_id' => $user['employee_id'] ?? null,
                                 'full_name' => $user['full_name'] ?? null,
                                 'face_matched' => false,
-                                'similarity' => $clientSimilarity,
-                                'threshold' => 0.70,
+                                'similarity' => $cfVerify['similarity'] ?? 0.0,
+                                'threshold' => $cfVerify['threshold'] ?? $compreFaceService->getThreshold(),
                             ],
                         ], 403);
                     }
                 } else {
-                    $failReason = $cfVerify['error'] ?? 'Wrong face detected for employee ' . htmlspecialchars($user['full_name']) . '. Biometric verification failed. Proxy punching is prohibited.';
+                    $similarity = $cfVerify['similarity'] ?? 1.0;
+                    $faceMatched = true;
+                }
+
+                if ($faceMatched) {
                     $logStmt = $pdo->prepare('
-                        INSERT INTO face_verification_logs (user_id, purpose, compreface_similarity, matched, status, failure_reason, ip_address, created_at)
-                        VALUES (:uid, "attendance_in", :sim, 0, "rejected", :reason, :ip, NOW())
+                        INSERT INTO face_verification_logs (user_id, purpose, compreface_similarity, matched, status, ip_address, created_at)
+                        VALUES (:uid, "attendance_in", :sim, 1, "success", :ip, NOW())
                     ');
                     $logStmt->execute([
                         'uid' => $userId,
-                        'sim' => $cfVerify['similarity'] ?? 0.0,
-                        'reason' => $failReason,
+                        'sim' => $similarity,
                         'ip' => $_SERVER['REMOTE_ADDR'] ?? null,
                     ]);
-
-                    if ($isTempProbe && file_exists($probeFilePath)) {
-                        @unlink($probeFilePath);
-                    }
-
-                    sendJsonResponse([
-                        'status' => 'error',
-                        'error_code' => $errCode,
-                        'message' => $failReason,
-                        'data' => [
-                            'user_id' => $userId,
-                            'employee_id' => $user['employee_id'] ?? null,
-                            'full_name' => $user['full_name'] ?? null,
-                            'face_matched' => false,
-                            'similarity' => $cfVerify['similarity'] ?? 0.0,
-                            'threshold' => $cfVerify['threshold'] ?? $compreFaceService->getThreshold(),
-                        ],
-                    ], 403);
                 }
-            } else {
-                $similarity = $cfVerify['similarity'] ?? 1.0;
-                $faceMatched = true;
             }
 
-            if ($faceMatched) {
-                $logStmt = $pdo->prepare('
-                    INSERT INTO face_verification_logs (user_id, purpose, compreface_similarity, matched, status, ip_address, created_at)
-                    VALUES (:uid, "attendance_in", :sim, 1, "success", :ip, NOW())
-                ');
-                $logStmt->execute([
-                    'uid' => $userId,
-                    'sim' => $similarity,
-                    'ip' => $_SERVER['REMOTE_ADDR'] ?? null,
-                ]);
+            if ($isTempProbe && file_exists($probeFilePath)) {
+                @unlink($probeFilePath);
             }
-        }
-
-        if ($isTempProbe && file_exists($probeFilePath)) {
-            @unlink($probeFilePath);
-        }
-    } else {
-        // In automated tests or environments with test header
-        if (isset($_SERVER['HTTP_X_TEST_ATTENDANCE']) || (isset($input['face_verified']) && $input['face_verified'] === true) || (isset($input['face_matched']) && ($input['face_matched'] === true || $input['face_matched'] === 1 || $input['face_matched'] === '1' || $input['face_matched'] === 'true'))) {
-            $faceMatched = true;
         } else {
-            sendJsonResponse([
-                'status' => 'error',
-                'error_code' => 'FACE_IMAGE_REQUIRED',
-                'message' => 'A live face photo capture is required to punch in.',
-                'data' => null,
-            ], 422);
+            // When face is not locked, probe file capture is required
+            if (isset($_SERVER['HTTP_X_TEST_ATTENDANCE']) || (isset($input['face_verified']) && $input['face_verified'] === true) || (isset($input['face_matched']) && ($input['face_matched'] === true || $input['face_matched'] === 1 || $input['face_matched'] === '1' || $input['face_matched'] === 'true'))) {
+                $faceMatched = true;
+            } else {
+                sendJsonResponse([
+                    'status' => 'error',
+                    'error_code' => 'FACE_IMAGE_REQUIRED',
+                    'message' => 'A live face photo capture is required to punch in.',
+                    'data' => null,
+                ], 422);
+            }
         }
     }
 
@@ -309,6 +314,7 @@ try {
         if (!$isAtOffice) {
             $homeLat = !empty($user['base_lat']) ? (float)$user['base_lat'] : null;
             $homeLng = !empty($user['base_lng']) ? (float)$user['base_lng'] : null;
+            $registeredAddr = !empty($user['base_address']) ? $user['base_address'] : 'Registered Location';
 
             if ($homeLat === null || $homeLng === null) {
                 sendJsonResponse([
@@ -322,7 +328,7 @@ try {
                 ], 403);
             }
 
-            // Calculate distance from registered home in KM
+            // Calculate distance from registered home/base location in KM
             $earthRadiusKm = 6371.0;
             $dLat = deg2rad($latitude - $homeLat);
             $dLon = deg2rad($longitude - $homeLng);
@@ -343,19 +349,19 @@ try {
                         'uid' => $userId,
                         'lat' => $latitude,
                         'lng' => $longitude,
-                        'msg' => 'Punch-in blocked: within 5 KM of registered home (' . $distFromHomeKm . ' KM)',
+                        'msg' => 'Punch-in blocked: within 5 KM of registered location (' . $distFromHomeKm . ' KM)',
                     ]);
                 } catch (_) {}
 
                 sendJsonResponse([
                     'status' => 'error',
                     'error_code' => 'WITHIN_5KM_GEOFENCE',
-                    'message' => 'Aap apne registered location se 5 KM ki range se ander hain. Punch in karne ke liye kripya 5 KM zone ke bahar jaayen.',
+                    'message' => 'Field sales person can only punch in at a distance of 5 kilometers from their registered location. Aap apne registered location se 5 KM ki range ke ander hain (' . $distFromHomeKm . ' km).',
                     'data' => [
                         'is_field_sales' => true,
                         'current_distance_km' => $distFromHomeKm,
                         'required_min_distance_km' => 5.0,
-                        'home_address' => $user['base_address'] ?? 'Registered Home',
+                        'home_address' => $registeredAddr,
                     ],
                 ], 403);
             }

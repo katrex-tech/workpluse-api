@@ -19,59 +19,38 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
 require_once __DIR__ . '/../../config/database.php';
 
 $userIdInput = $_GET['user_id'] ?? null;
-$userId = is_string($userIdInput) || is_int($userIdInput)
-    ? filter_var($userIdInput, FILTER_VALIDATE_INT, [
-        'options' => ['min_range' => 1],
-    ])
+$userId = (is_string($userIdInput) || is_int($userIdInput))
+    ? filter_var($userIdInput, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
     : false;
-if ($userId === false) {
-    sendJsonResponse([
-        'status' => false,
-        'message' => 'A valid user_id query parameter is required.',
-        'data' => [],
-    ], 422);
+
+$whereClause = '';
+$parameters = [];
+
+if ($userId !== false) {
+    $whereClause = ' WHERE assigned_to = :user_id';
+    $parameters['user_id'] = $userId;
 }
 
 try {
-    $userQuery = $pdo->prepare('SELECT id FROM users WHERE id = :user_id LIMIT 1');
-    $userQuery->execute(['user_id' => $userId]);
-    if ($userQuery->fetch() === false) {
-        sendJsonResponse([
-            'status' => false,
-            'message' => 'User not found.',
-            'data' => [],
-        ], 404);
-    }
+    $sql = "SELECT
+                COUNT(id) AS total_tasks,
+                COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0) AS completed,
+                COALESCE(SUM(CASE WHEN is_my_day = 1 OR (status IN ('pending', 'in_progress') AND start_date <= CURDATE()) THEN 1 ELSE 0 END), 0) AS my_day,
+                COALESCE(SUM(CASE WHEN is_starred = 1 OR priority IN ('high', 'urgent') THEN 1 ELSE 0 END), 0) AS important,
+                COALESCE(SUM(CASE WHEN due_date = CURDATE() AND status NOT IN ('completed', 'cancelled') THEN 1 ELSE 0 END), 0) AS due_today,
+                COALESCE(SUM(CASE WHEN due_date < CURDATE() AND status NOT IN ('completed', 'cancelled') THEN 1 ELSE 0 END), 0) AS overdue,
+                COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0) AS pending,
+                COALESCE(SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END), 0) AS in_progress
+            FROM tasks
+            $whereClause";
 
-    $query = $pdo->prepare(
-        "SELECT
-            COALESCE(SUM(CASE
-                WHEN status IN ('pending', 'in_progress', 'on_hold')
-                 AND start_date <= :my_day_start
-                 AND (due_date IS NULL OR due_date >= :my_day_end)
-                THEN 1 ELSE 0 END), 0) AS my_day,
-            COALESCE(SUM(CASE WHEN priority IN ('high', 'urgent', 'important') AND status NOT IN ('completed', 'cancelled') THEN 1 ELSE 0 END), 0) AS important,
-            COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0) AS completed,
-            COALESCE(SUM(CASE
-                WHEN due_date = :tasks_due_today
-                 AND status NOT IN ('completed', 'cancelled')
-                THEN 1 ELSE 0 END), 0) AS tasks_due_today,
-            COALESCE(SUM(CASE
-                WHEN due_date <= :due_or_overdue_through
-                 AND status NOT IN ('completed', 'cancelled')
-                THEN 1 ELSE 0 END), 0) AS due_overdue
-         FROM tasks
-         WHERE assigned_to = :user_id"
-    );
-    $today = date('Y-m-d');
-    $query->execute([
-        'my_day_start' => $today,
-        'my_day_end' => $today,
-        'tasks_due_today' => $today,
-        'due_or_overdue_through' => $today,
-        'user_id' => $userId,
-    ]);
-    $summary = $query->fetch();
+    $query = $pdo->prepare($sql);
+    $query->execute($parameters);
+    $summary = $query->fetch(PDO::FETCH_ASSOC);
+
+    foreach ($summary as $key => $count) {
+        $summary[$key] = (int) $count;
+    }
 } catch (PDOException $exception) {
     error_log('Task summary lookup failed: ' . $exception->getMessage());
     sendJsonResponse([
@@ -79,10 +58,6 @@ try {
         'message' => 'Unable to retrieve task summary.',
         'data' => [],
     ], 500);
-}
-
-foreach ($summary as $key => $count) {
-    $summary[$key] = (int) $count;
 }
 
 sendJsonResponse([

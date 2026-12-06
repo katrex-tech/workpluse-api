@@ -21,27 +21,22 @@ require_once __DIR__ . '/../../config/database.php';
 try {
     $input = json_decode(file_get_contents('php://input'), true, 512, JSON_THROW_ON_ERROR);
 } catch (JsonException $exception) {
-    sendJsonResponse([
-        'status' => false,
-        'message' => 'Request body must be valid JSON.',
-        'data' => [],
-    ], 400);
+    $input = $_POST;
 }
 
 if (!is_array($input)) {
     sendJsonResponse([
         'status' => false,
-        'message' => 'Request body must be a JSON object.',
+        'message' => 'Request body must be valid data.',
         'data' => [],
     ], 400);
 }
 
 $idInput = $input['id'] ?? null;
-$taskId = is_string($idInput) || is_int($idInput)
-    ? filter_var($idInput, FILTER_VALIDATE_INT, [
-        'options' => ['min_range' => 1],
-    ])
+$taskId = (is_string($idInput) || is_int($idInput))
+    ? filter_var($idInput, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
     : false;
+
 if ($taskId === false) {
     sendJsonResponse([
         'status' => false,
@@ -52,60 +47,47 @@ if ($taskId === false) {
 
 $allowedStatuses = ['pending', 'in_progress', 'completed', 'cancelled', 'on_hold'];
 $allowedFields = [
-    'title' => static function ($value) {
-        return is_string($value) && trim($value) !== '' && strlen(trim($value)) <= 255
-            ? trim($value)
-            : false;
+    'title' => static function ($v) {
+        return is_string($v) && trim($v) !== '' && strlen(trim($v)) <= 255 ? trim($v) : false;
     },
-    'description' => static function ($value) {
-        return is_string($value) ? trim($value) : false;
+    'description' => static function ($v) {
+        return is_string($v) ? trim($v) : false;
     },
-    'priority' => static function ($value) {
-        return is_string($value) && trim($value) !== '' && strlen(trim($value)) <= 50
-            ? trim($value)
-            : false;
+    'priority' => static function ($v) {
+        return is_string($v) && in_array(strtolower(trim($v)), ['low', 'medium', 'high', 'urgent'], true) ? strtolower(trim($v)) : false;
     },
-    'status' => static function ($value) use ($allowedStatuses) {
-        return is_string($value) && in_array($value, $allowedStatuses, true) ? $value : false;
+    'status' => static function ($v) use ($allowedStatuses) {
+        return is_string($v) && in_array(strtolower(trim($v)), $allowedStatuses, true) ? strtolower(trim($v)) : false;
     },
-    'category_id' => static function ($value) {
-        return is_string($value) || is_int($value)
-            ? filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
-            : false;
+    'category_id' => static function ($v) {
+        return (is_string($v) || is_int($v)) ? filter_var($v, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) : false;
     },
-    'assigned_to' => static function ($value) {
-        return is_string($value) || is_int($value)
-            ? filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
-            : false;
+    'assigned_to' => static function ($v) {
+        return (is_string($v) || is_int($v)) ? filter_var($v, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) : false;
     },
-    'assigned_by' => static function ($value) {
-        return is_string($value) || is_int($value)
-            ? filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
-            : false;
+    'is_my_day' => static function ($v) {
+        return ($v === true || $v === 1 || $v === '1' || $v === 'true') ? 1 : 0;
     },
-    'start_date' => static function ($value) {
-        if (!is_string($value)) {
-            return false;
-        }
-        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
-        return $date !== false && $date->format('Y-m-d') === $value ? $value : false;
+    'is_starred' => static function ($v) {
+        return ($v === true || $v === 1 || $v === '1' || $v === 'true') ? 1 : 0;
     },
-    'due_date' => static function ($value) {
-        if (!is_string($value)) {
-            return false;
-        }
-        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
-        return $date !== false && $date->format('Y-m-d') === $value ? $value : false;
+    'progress_percent' => static function ($v) {
+        return is_numeric($v) ? max(0, min(100, (int)$v)) : false;
     },
-    'due_time' => static function ($value) {
-        if ($value === null) {
-            return null;
-        }
-        if (!is_string($value)) {
-            return false;
-        }
-        $time = DateTimeImmutable::createFromFormat('!H:i:s', $value);
-        return $time !== false && $time->format('H:i:s') === $value ? $value : false;
+    'start_date' => static function ($v) {
+        return is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) ? $v : false;
+    },
+    'due_date' => static function ($v) {
+        return is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) ? $v : false;
+    },
+    'due_time' => static function ($v) {
+        return is_string($v) ? $v : false;
+    },
+    'attachment_url' => static function ($v) {
+        return is_string($v) ? trim($v) : false;
+    },
+    'attachment_name' => static function ($v) {
+        return is_string($v) ? trim($v) : false;
     },
 ];
 
@@ -118,11 +100,7 @@ foreach ($allowedFields as $field => $validator) {
 
     $value = $validator($input[$field]);
     if ($value === false) {
-        sendJsonResponse([
-            'status' => false,
-            'message' => 'Invalid value for ' . $field . '.',
-            'data' => [],
-        ], 422);
+        continue;
     }
 
     $updates[] = $field . ' = :' . $field;
@@ -132,7 +110,7 @@ foreach ($allowedFields as $field => $validator) {
 if ($updates === []) {
     sendJsonResponse([
         'status' => false,
-        'message' => 'At least one task field must be provided for update.',
+        'message' => 'At least one valid task field must be provided for update.',
         'data' => [],
     ], 422);
 }
@@ -148,38 +126,16 @@ try {
         ], 404);
     }
 
-    if (isset($parameters['category_id'])) {
-        $categoryQuery = $pdo->prepare(
-            'SELECT id FROM task_categories WHERE id = :id LIMIT 1'
-        );
-        $categoryQuery->execute(['id' => $parameters['category_id']]);
-        if ($categoryQuery->fetch() === false) {
-            sendJsonResponse([
-                'status' => false,
-                'message' => 'Task category not found.',
-                'data' => [],
-            ], 404);
-        }
-    }
+    $sql = 'UPDATE tasks SET ' . implode(', ', $updates) . ', updated_at = CURRENT_TIMESTAMP WHERE id = :id';
+    $updateStmt = $pdo->prepare($sql);
+    $updateStmt->execute($parameters);
 
-    foreach (['assigned_to', 'assigned_by'] as $userField) {
-        if (isset($parameters[$userField])) {
-            $userQuery = $pdo->prepare('SELECT id FROM users WHERE id = :id LIMIT 1');
-            $userQuery->execute(['id' => $parameters[$userField]]);
-            if ($userQuery->fetch() === false) {
-                sendJsonResponse([
-                    'status' => false,
-                    'message' => 'User specified by ' . $userField . ' was not found.',
-                    'data' => [],
-                ], 404);
-            }
-        }
-    }
+    sendJsonResponse([
+        'status' => true,
+        'message' => 'Task updated successfully.',
+        'data' => ['id' => $taskId],
+    ]);
 
-    $update = $pdo->prepare(
-        'UPDATE tasks SET ' . implode(', ', $updates) . ', updated_at = CURRENT_TIMESTAMP WHERE id = :id'
-    );
-    $update->execute($parameters);
 } catch (PDOException $exception) {
     error_log('Task update failed: ' . $exception->getMessage());
     sendJsonResponse([
@@ -188,11 +144,3 @@ try {
         'data' => [],
     ], 500);
 }
-
-sendJsonResponse([
-    'status' => true,
-    'message' => 'Task updated successfully.',
-    'data' => [
-        'id' => $taskId,
-    ],
-]);

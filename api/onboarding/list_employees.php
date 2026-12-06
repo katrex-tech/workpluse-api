@@ -24,7 +24,9 @@ $caller = requireRole(['super_admin', 'hr', 'admin', 'sales_head']);
 
 try {
     $stmt = $pdo->prepare('
-        SELECT id, employee_id, full_name, email, mobile, department, designation, role, employment_type, date_of_joining, work_location, is_field_sales, daily_meeting_target, base_lat, base_lng, base_address, status, created_at
+        SELECT id, employee_id, full_name, email, mobile, department, designation, role, employment_type, date_of_joining, work_location, 
+               registered_lat, registered_lng, registered_address,
+               is_field_sales, daily_meeting_target, base_lat, base_lng, base_address, status, created_at
         FROM users
         ORDER BY id DESC
     ');
@@ -33,6 +35,25 @@ try {
 
     foreach ($employees as &$emp) {
         $emp['id'] = (int) $emp['id'];
+        $isField = (!empty($emp['is_field_sales']) || strtolower($emp['role'] ?? '') === 'sales_executive');
+        $emp['is_field_sales'] = $isField ? 1 : 0;
+        if (!$isField) {
+            // Normal employee: Location stored in Employee section only
+            $emp['registered_lat'] = $emp['registered_lat'] !== null ? (float) $emp['registered_lat'] : null;
+            $emp['registered_lng'] = $emp['registered_lng'] !== null ? (float) $emp['registered_lng'] : null;
+            $emp['base_lat'] = null;
+            $emp['base_lng'] = null;
+            $emp['base_address'] = null;
+            $emp['daily_meeting_target'] = 0;
+        } else {
+            // Field Sales employee: Location stored in Field Sales section only
+            $emp['registered_lat'] = null;
+            $emp['registered_lng'] = null;
+            $emp['registered_address'] = null;
+            $emp['base_lat'] = $emp['base_lat'] !== null ? (float) $emp['base_lat'] : null;
+            $emp['base_lng'] = $emp['base_lng'] !== null ? (float) $emp['base_lng'] : null;
+            $emp['daily_meeting_target'] = (int) ($emp['daily_meeting_target'] ?? 5);
+        }
     }
     unset($emp);
 

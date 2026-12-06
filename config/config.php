@@ -22,7 +22,7 @@ if (file_exists($envFile)) {
 // 2. Database configuration with environment variable fallbacks
 $isHostinger = (isset($_SERVER['HTTP_HOST']) && strpos($_SERVER['HTTP_HOST'], 'lovyamdelights.com') !== false);
 
-$dbHost = getenv('DB_HOST') ?: 'localhost';
+$dbHost = getenv('DB_HOST') ?: ($isHostinger ? 'localhost' : '127.0.0.1');
 $dbName = getenv('DB_NAME') ?: ($isHostinger ? 'u618843924_workpulse' : 'workpulse');
 $dbUser = getenv('DB_USER') ?: ($isHostinger ? 'u618843924_workpulse' : 'root');
 $dbPass = getenv('DB_PASS') !== false ? getenv('DB_PASS') : '';
@@ -49,6 +49,11 @@ $config = [
         'min_confidence_score' => 0.70,
     ],
 ];
+
+// 3. Face verification / registration policy
+// When set to true, face verification & registration are locked/bypassed
+// allowing users to log in and punch in/out using GPS location verification only.
+defined('FACE_VERIFICATION_LOCKED') || define('FACE_VERIFICATION_LOCKED', true);
 
 ini_set('display_errors', '0');
 error_reporting(E_ALL);

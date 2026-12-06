@@ -63,18 +63,72 @@ $bankName = isset($input['bank_name']) && is_string($input['bank_name']) ? trim(
 $accountNumber = isset($input['account_number']) && is_string($input['account_number']) ? trim($input['account_number']) : '';
 $ifscCode = isset($input['ifsc_code']) && is_string($input['ifsc_code']) ? trim($input['ifsc_code']) : '';
 
-// Company Location Coordinates for Geofencing
-$companyLatitude = isset($input['company_latitude']) ? (float)$input['company_latitude'] : (isset($input['registered_lat']) ? (float)$input['registered_lat'] : null);
-$companyLongitude = isset($input['company_longitude']) ? (float)$input['company_longitude'] : (isset($input['registered_lng']) ? (float)$input['registered_lng'] : null);
-$companyAddress = isset($input['company_address']) && is_string($input['company_address']) ? trim($input['company_address']) : (isset($input['registered_address']) ? trim($input['registered_address']) : $workLocation);
+// Resolve input coordinates registered by HR
+$inputLat = null;
+if (isset($input['company_latitude']) && $input['company_latitude'] !== '' && $input['company_latitude'] !== null) {
+    $inputLat = (float)$input['company_latitude'];
+} elseif (isset($input['registered_lat']) && $input['registered_lat'] !== '' && $input['registered_lat'] !== null) {
+    $inputLat = (float)$input['registered_lat'];
+} elseif (isset($input['base_latitude']) && $input['base_latitude'] !== '' && $input['base_latitude'] !== null) {
+    $inputLat = (float)$input['base_latitude'];
+} elseif (isset($input['base_lat']) && $input['base_lat'] !== '' && $input['base_lat'] !== null) {
+    $inputLat = (float)$input['base_lat'];
+} elseif (isset($input['latitude']) && $input['latitude'] !== '' && $input['latitude'] !== null) {
+    $inputLat = (float)$input['latitude'];
+}
+
+$inputLng = null;
+if (isset($input['company_longitude']) && $input['company_longitude'] !== '' && $input['company_longitude'] !== null) {
+    $inputLng = (float)$input['company_longitude'];
+} elseif (isset($input['registered_lng']) && $input['registered_lng'] !== '' && $input['registered_lng'] !== null) {
+    $inputLng = (float)$input['registered_lng'];
+} elseif (isset($input['base_longitude']) && $input['base_longitude'] !== '' && $input['base_longitude'] !== null) {
+    $inputLng = (float)$input['base_longitude'];
+} elseif (isset($input['base_lng']) && $input['base_lng'] !== '' && $input['base_lng'] !== null) {
+    $inputLng = (float)$input['base_lng'];
+} elseif (isset($input['longitude']) && $input['longitude'] !== '' && $input['longitude'] !== null) {
+    $inputLng = (float)$input['longitude'];
+}
+
+$inputAddr = null;
+if (isset($input['company_address']) && is_string($input['company_address']) && trim($input['company_address']) !== '') {
+    $inputAddr = trim($input['company_address']);
+} elseif (isset($input['registered_address']) && is_string($input['registered_address']) && trim($input['registered_address']) !== '') {
+    $inputAddr = trim($input['registered_address']);
+} elseif (isset($input['base_address']) && is_string($input['base_address']) && trim($input['base_address']) !== '') {
+    $inputAddr = trim($input['base_address']);
+} elseif (isset($input['address']) && is_string($input['address']) && trim($input['address']) !== '') {
+    $inputAddr = trim($input['address']);
+} else {
+    $inputAddr = $workLocation;
+}
 $companyRadius = isset($input['radius_meters']) ? (int)$input['radius_meters'] : 200;
 
-// Field Sales Executive Configuration
+// Field Sales vs Normal Employee Configuration
 $isFieldSales = (!empty($input['is_field_sales']) || $role === 'sales_executive' || stripos($designation, 'sales') !== false) ? 1 : 0;
-$dailyTarget = isset($input['daily_meeting_target']) && (int)$input['daily_meeting_target'] > 0 ? (int)$input['daily_meeting_target'] : 5;
-$baseLatitude = isset($input['base_latitude']) ? (float)$input['base_latitude'] : (isset($input['base_lat']) ? (float)$input['base_lat'] : $companyLatitude);
-$baseLongitude = isset($input['base_longitude']) ? (float)$input['base_longitude'] : (isset($input['base_lng']) ? (float)$input['base_lng'] : $companyLongitude);
-$baseAddress = isset($input['base_address']) && is_string($input['base_address']) ? trim($input['base_address']) : $companyAddress;
+
+// Role-based storage:
+// - For normal employees, the registered location's latitude and longitude must be saved under the Employee section (registered_lat, registered_lng, registered_address).
+//   Field Sales data (base_lat, base_lng, base_address) must be NULL. Normal employee location data must never be saved under Field Sales.
+// - For Field Sales employees, the registered location's latitude and longitude must be saved under the Field Sales section (base_lat, base_lng, base_address).
+//   Employee section (registered_lat, registered_lng, registered_address) is kept NULL.
+if ($isFieldSales) {
+    $baseLatitude = $inputLat;
+    $baseLongitude = $inputLng;
+    $baseAddress = $inputAddr;
+    $dailyTarget = isset($input['daily_meeting_target']) && (int)$input['daily_meeting_target'] > 0 ? (int)$input['daily_meeting_target'] : 5;
+    $companyLatitude = null;
+    $companyLongitude = null;
+    $companyAddress = null;
+} else {
+    $companyLatitude = $inputLat;
+    $companyLongitude = $inputLng;
+    $companyAddress = $inputAddr;
+    $baseLatitude = null;
+    $baseLongitude = null;
+    $baseAddress = null;
+    $dailyTarget = 0;
+}
 
 // Validation
 if ($fullName === '' || $email === '' || $mobile === '' || $department === '' || $designation === '') {
@@ -281,8 +335,8 @@ try {
 
     $newUserId = (int) $pdo->lastInsertId();
 
-    // If company location coordinates provided, update company_locations table
-    if ($companyLatitude !== null && $companyLongitude !== null) {
+    // If company location coordinates provided for normal employee, update company_locations table
+    if (!$isFieldSales && $companyLatitude !== null && $companyLongitude !== null) {
         try {
             $compUpdate = $pdo->prepare('
                 UPDATE company_locations 

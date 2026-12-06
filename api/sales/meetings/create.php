@@ -18,6 +18,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
 
 require_once __DIR__ . '/../../../config/database.php';
 require_once __DIR__ . '/../../../config/auth_check.php';
+require_once __DIR__ . '/../../../includes/SalesService.php';
 
 $userId = getAuthenticatedUserId();
 
@@ -68,6 +69,17 @@ $notes = trim($inputData['notes'] ?? ($inputData['summary'] ?? ''));
 $latitude = isset($inputData['latitude']) && is_numeric($inputData['latitude']) ? (float)$inputData['latitude'] : null;
 $longitude = isset($inputData['longitude']) && is_numeric($inputData['longitude']) ? (float)$inputData['longitude'] : null;
 $locationAddress = trim($inputData['location_address'] ?? ($inputData['address'] ?? 'Client Location'));
+if ($latitude !== null && $longitude !== null) {
+    if (empty($locationAddress) ||
+        $locationAddress === 'Client Location' ||
+        preg_match('/^Lat:\s*[-+]?\d/i', $locationAddress) ||
+        preg_match('/^[-+]?\d{1,3}\.\d+[\s,]+[-+]?\d{1,3}\.\d+$/', $locationAddress)) {
+        $resolvedLoc = SalesService::reverseGeocodeCoordinates($latitude, $longitude);
+        if (!empty($resolvedLoc)) {
+            $locationAddress = $resolvedLoc;
+        }
+    }
+}
 $checkInTime = !empty($inputData['check_in_time']) ? $inputData['check_in_time'] : date('Y-m-d H:i:s');
 
 if ($clientName === '') {

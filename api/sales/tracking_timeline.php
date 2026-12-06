@@ -68,10 +68,39 @@ try {
     }
     unset($m);
 
-    // Base origin point
-    $baseLat = !empty($executive['base_lat']) ? (float)$executive['base_lat'] : (!empty($executive['registered_lat']) ? (float)$executive['registered_lat'] : 21.14580000);
-    $baseLng = !empty($executive['base_lng']) ? (float)$executive['base_lng'] : (!empty($executive['registered_lng']) ? (float)$executive['registered_lng'] : 79.08820000);
-    $baseAddress = $executive['base_address'] ?: ($executive['registered_address'] ?: 'Office Base HQ');
+    // Base origin point for field sales executive
+    $baseLat = !empty($executive['base_lat']) ? (float)$executive['base_lat'] : null;
+    $baseLng = !empty($executive['base_lng']) ? (float)$executive['base_lng'] : null;
+    $baseAddress = !empty($executive['base_address']) ? $executive['base_address'] : '';
+
+    // Smart fallback if base coordinates not explicitly configured:
+    if ($baseLat === null || $baseLng === null) {
+        if (!empty($timeline['punch_in_location']['latitude']) && !empty($timeline['punch_in_location']['longitude'])) {
+            $baseLat = (float)$timeline['punch_in_location']['latitude'];
+            $baseLng = (float)$timeline['punch_in_location']['longitude'];
+            if (!$baseAddress) $baseAddress = $timeline['punch_in_location']['address'] ?: 'Punch-In Location';
+        } elseif (!empty($timeline['polyline'])) {
+            $baseLat = (float)$timeline['polyline'][0]['latitude'];
+            $baseLng = (float)$timeline['polyline'][0]['longitude'];
+            if (!$baseAddress) $baseAddress = 'First Active Location';
+        } elseif (!empty($timeline['meetings'])) {
+            $baseLat = (float)$timeline['meetings'][0]['latitude'];
+            $baseLng = (float)$timeline['meetings'][0]['longitude'];
+            if (!$baseAddress) $baseAddress = $timeline['meetings'][0]['location_address'] ?? 'Meeting Location';
+        } else {
+            try {
+                $compStmt = $pdo->query('SELECT latitude, longitude, address FROM company_locations WHERE is_active = 1 LIMIT 1');
+                $compLoc = $compStmt ? $compStmt->fetch(PDO::FETCH_ASSOC) : null;
+                $baseLat = $compLoc ? (float)$compLoc['latitude'] : 23.01092580;
+                $baseLng = $compLoc ? (float)$compLoc['longitude'] : 72.53069160;
+                if (!$baseAddress) $baseAddress = $compLoc['address'] ?? 'Office Base HQ';
+            } catch (Exception $e) {
+                $baseLat = 23.01092580;
+                $baseLng = 72.53069160;
+                if (!$baseAddress) $baseAddress = 'Office Base HQ';
+            }
+        }
+    }
 
     sendJsonResponse([
         'status' => 'success',
@@ -86,7 +115,9 @@ try {
                 'base_origin' => [
                     'latitude' => $baseLat,
                     'longitude' => $baseLng,
-                    'address' => $baseAddress,
+                    'lat' => $baseLat,
+                    'lng' => $baseLng,
+                    'address' => $baseAddress ?: 'Office Base HQ',
                 ],
             ],
         ]),

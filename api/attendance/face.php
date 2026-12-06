@@ -27,7 +27,7 @@ if ($method === 'GET') {
         $stmt = $pdo->prepare('
             SELECT id, employee_id, full_name, profile_photo, face_registered, face_data, face_registered_at, 
                    registered_lat, registered_lng, registered_address, compreface_image_id, compreface_subject,
-                   face_consent_given, face_consent_at,
+                   face_consent_given, face_consent_at, role, is_field_sales, base_lat, base_lng, base_address,
                    CASE WHEN face_data IS NOT NULL AND LENGTH(face_data) > 0 THEN 1 ELSE 0 END AS has_face_data
             FROM users
             WHERE id = :id
@@ -82,16 +82,21 @@ if ($method === 'GET') {
                 'full_name' => $user['full_name'],
                 'face_registered' => (bool) $user['face_registered'],
                 'face_registered_at' => $user['face_registered_at'],
-                'registered_lat' => $user['registered_lat'] !== null ? (float) $user['registered_lat'] : null,
-                'registered_lng' => $user['registered_lng'] !== null ? (float) $user['registered_lng'] : null,
-                'registered_address' => $user['registered_address'],
+                'registered_lat' => (!empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive') ? null : ($user['registered_lat'] !== null ? (float) $user['registered_lat'] : null),
+                'registered_lng' => (!empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive') ? null : ($user['registered_lng'] !== null ? (float) $user['registered_lng'] : null),
+                'registered_address' => (!empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive') ? null : $user['registered_address'],
                 'has_face_data' => (bool) $user['has_face_data'],
                 'biometric_profile' => $biometricProfile,
                 'compreface_image_id' => $user['compreface_image_id'] ?? null,
                 'compreface_enrolled' => !empty($user['compreface_image_id']),
                 'face_consent_given' => (bool) ($user['face_consent_given'] ?? false),
                 'face_consent_at' => $user['face_consent_at'] ?? null,
+                'is_field_sales' => !empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive',
+                'base_lat' => (!empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive') && !empty($user['base_lat']) ? (float) $user['base_lat'] : null,
+                'base_lng' => (!empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive') && !empty($user['base_lng']) ? (float) $user['base_lng'] : null,
+                'base_address' => (!empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive') ? ($user['base_address'] ?? null) : null,
                 'face_image_url' => $faceImageUrl,
+                'face_verification_locked' => (bool) (defined('FACE_VERIFICATION_LOCKED') && FACE_VERIFICATION_LOCKED),
                 'pending_face_change_request' => $pendingReq ? true : false,
                 'pending_request_details' => $pendingReq ?: null,
             ],
@@ -236,19 +241,39 @@ if ($method === 'GET') {
         }
     }
 
+    $uCheck = $pdo->prepare('SELECT is_field_sales, role FROM users WHERE id = :id LIMIT 1');
+    $uCheck->execute(['id' => $userId]);
+    $uRow = $uCheck->fetch();
+    $isField = (!empty($uRow['is_field_sales']) || strtolower($uRow['role'] ?? '') === 'sales_executive');
+
     try {
-        $update = $pdo->prepare('
-            UPDATE users
-            SET face_registered = 1,
-                face_data = :face_data,
-                compreface_image_id = :cf_img_id,
-                compreface_subject = :cf_sub,
-                face_registered_at = :face_registered_at,
-                registered_lat = :latitude,
-                registered_lng = :longitude,
-                registered_address = :address
-            WHERE id = :id
-        ');
+        if ($isField) {
+            $update = $pdo->prepare('
+                UPDATE users
+                SET face_registered = 1,
+                    face_data = :face_data,
+                    compreface_image_id = :cf_img_id,
+                    compreface_subject = :cf_sub,
+                    face_registered_at = :face_registered_at,
+                    base_lat = :latitude,
+                    base_lng = :longitude,
+                    base_address = :address
+                WHERE id = :id
+            ');
+        } else {
+            $update = $pdo->prepare('
+                UPDATE users
+                SET face_registered = 1,
+                    face_data = :face_data,
+                    compreface_image_id = :cf_img_id,
+                    compreface_subject = :cf_sub,
+                    face_registered_at = :face_registered_at,
+                    registered_lat = :latitude,
+                    registered_lng = :longitude,
+                    registered_address = :address
+                WHERE id = :id
+            ');
+        }
         $update->execute([
             'face_data' => $faceData,
             'cf_img_id' => $cfSubject,

@@ -20,6 +20,16 @@ require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth_check.php';
 require_once __DIR__ . '/../../config/compreface_service.php';
 
+// Check if face registration is locked by policy
+if (defined('FACE_VERIFICATION_LOCKED') && FACE_VERIFICATION_LOCKED) {
+    sendJsonResponse([
+        'status' => 'error',
+        'error_code' => 'FACE_VERIFICATION_LOCKED',
+        'message' => 'Face ID registration and verification are temporarily locked by administrator. Users can punch in/out using location verification.',
+        'data' => null,
+    ], 423);
+}
+
 // 1. Authenticated User Check
 $currentUser = getAuthenticatedUser(false);
 $authUserId = $currentUser ? (int) $currentUser['id'] : getAuthenticatedUserId(false);

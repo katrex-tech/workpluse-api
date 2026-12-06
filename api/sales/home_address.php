@@ -187,6 +187,30 @@ if ($method === 'POST') {
     }
 
     try {
+        // Field sales person cannot change location while punched in!
+        $isFieldSales = !empty($currentUser['is_field_sales']) || strtolower($currentUser['role'] ?? '') === 'sales_executive';
+        if ($isFieldSales) {
+            $attStmt = $pdo->prepare("
+                SELECT id, punch_in FROM attendance
+                WHERE user_id = :uid AND date = CURDATE() AND punch_in IS NOT NULL AND punch_out IS NULL
+                LIMIT 1
+            ");
+            $attStmt->execute(['uid' => $userId]);
+            $activePunch = $attStmt->fetch(PDO::FETCH_ASSOC);
+
+            if ($activePunch) {
+                sendJsonResponse([
+                    'status' => 'error',
+                    'error_code' => 'CANNOT_CHANGE_LOCATION_WHILE_PUNCHED_IN',
+                    'message' => 'You cannot change your registered location while punched in. Please punch out first before updating your location.',
+                    'data' => [
+                        'attendance_id' => (int) $activePunch['id'],
+                        'punch_in' => $activePunch['punch_in'],
+                    ],
+                ], 403);
+            }
+        }
+
         // Check if there is already a pending request
         $chkStmt = $pdo->prepare("
             SELECT id FROM home_address_requests

@@ -59,6 +59,10 @@ try {
             u.date_of_joining,
             u.dob,
             u.work_location,
+            u.is_field_sales,
+            u.base_lat,
+            u.base_lng,
+            u.base_address,
             u.registered_lat,
             u.registered_lng,
             u.registered_address,
@@ -168,9 +172,13 @@ try {
 
         // Work Location & Geofence (stored during onboarding)
         'work_location' => !empty($user['work_location']) ? $user['work_location'] : 'Tech Tower HQ',
-        'registered_lat' => $user['registered_lat'] !== null ? (float) $user['registered_lat'] : 21.14580000,
-        'registered_lng' => $user['registered_lng'] !== null ? (float) $user['registered_lng'] : 79.08820000,
-        'registered_address' => !empty($user['registered_address']) ? $user['registered_address'] : (!empty($user['work_location']) ? $user['work_location'] : 'Tech Tower HQ - Level 14, IT Park, Nagpur'),
+        'is_field_sales' => (!empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive'),
+        'base_lat' => (!empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive') && !empty($user['base_lat']) ? (float) $user['base_lat'] : null,
+        'base_lng' => (!empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive') && !empty($user['base_lng']) ? (float) $user['base_lng'] : null,
+        'base_address' => (!empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive') ? ($user['base_address'] ?? null) : null,
+        'registered_lat' => (empty($user['is_field_sales']) && strtolower($user['role'] ?? '') !== 'sales_executive') ? ($user['registered_lat'] !== null ? (float) $user['registered_lat'] : 21.14580000) : null,
+        'registered_lng' => (empty($user['is_field_sales']) && strtolower($user['role'] ?? '') !== 'sales_executive') ? ($user['registered_lng'] !== null ? (float) $user['registered_lng'] : 79.08820000) : null,
+        'registered_address' => (empty($user['is_field_sales']) && strtolower($user['role'] ?? '') !== 'sales_executive') ? (!empty($user['registered_address']) ? $user['registered_address'] : (!empty($user['work_location']) ? $user['work_location'] : 'Tech Tower HQ - Level 14, IT Park, Nagpur')) : null,
         'geofence_radius' => 200,
 
         // Emergency Contacts (stored during onboarding)
