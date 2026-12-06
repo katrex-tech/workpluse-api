@@ -83,7 +83,7 @@ try {
         'employee_id' => $employeeId,
         'full_name' => $fullName,
         'email' => $email,
-        'password' => $password,
+        'password' => password_hash($password, PASSWORD_DEFAULT),
         'mobile' => $mobile,
         'role' => $role,
         'department' => $input['department'] ?? 'General',

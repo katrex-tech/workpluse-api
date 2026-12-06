@@ -16,32 +16,26 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
     ], 405);
 }
 
+require_once __DIR__ . '/../../config/jwt.php';
+
+$headers = function_exists('getallheaders') ? array_change_key_case(getallheaders(), CASE_LOWER) : [];
+$authorization = $headers['authorization'] ?? $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+$claims = preg_match('/^Bearer\s+(\S+)$/i', trim($authorization), $match)
+    ? verifyJWT($match[1], $config['jwt_secret'])
+    : false;
+$userId = (int) ($claims['sub'] ?? 0);
+if (!$claims || $userId <= 0) {
+    sendJsonResponse(['status' => 'error', 'message' => 'Sign in to view your profile.', 'data' => null], 401);
+    exit;
+}
+
+$requestedId = $_GET['user_id'] ?? $_GET['id'] ?? null;
+if ($requestedId !== null && filter_var($requestedId, FILTER_VALIDATE_INT) !== $userId) {
+    sendJsonResponse(['status' => 'error', 'message' => 'You can only view your own profile.', 'data' => null], 403);
+    exit;
+}
+
 require_once __DIR__ . '/../../config/database.php';
-require_once __DIR__ . '/../../config/auth_check.php';
-
-// Try to get user_id from query params or auth token
-$userId = filter_var($_GET['user_id'] ?? ($_GET['id'] ?? null), FILTER_VALIDATE_INT, [
-    'options' => ['min_range' => 1],
-]);
-
-if ($userId === false || $userId === null) {
-    try {
-        $caller = getAuthenticatedUser();
-        if ($caller && isset($caller['id'])) {
-            $userId = (int) $caller['id'];
-        }
-    } catch (Exception $e) {
-        $userId = null;
-    }
-}
-
-if (!$userId) {
-    sendJsonResponse([
-        'status' => 'error',
-        'message' => 'A valid user_id or id is required.',
-        'data' => null,
-    ], 422);
-}
 
 try {
     $stmt = $pdo->prepare("
@@ -90,7 +84,7 @@ try {
         FROM users u
         LEFT JOIN users mgr ON u.reporting_manager_id = mgr.id
         LEFT JOIN shifts s ON u.shift_id = s.id
-        WHERE u.id = :id
+        WHERE u.id = :id AND u.status = 'active'
         LIMIT 1
     ");
     $stmt->execute(['id' => $userId]);
@@ -155,48 +149,48 @@ try {
 
     $formattedData = [
         'id' => (int) $user['id'],
-        'employee_id' => $user['employee_id'] ?? 'WP-' . $user['id'],
+        'employee_id' => $user['employee_id'] ?? null,
         'full_name' => $user['full_name'],
         'initials' => $initials ?: 'WP',
         'email' => $user['email'],
         'mobile' => $user['mobile'] ?? '',
         'profile_photo' => formatMediaUrl($user['profile_photo'] ?? null),
-        'department' => !empty($user['department']) ? $user['department'] : 'General',
-        'designation' => !empty($user['designation']) ? $user['designation'] : 'Team Member',
+        'department' => $user['department'] ?? null,
+        'designation' => $user['designation'] ?? null,
         'role' => $user['role'] ?? 'employee',
-        'employment_type' => !empty($user['employment_type']) ? $user['employment_type'] : 'Full-time',
-        'date_of_joining' => $user['date_of_joining'] ?? date('Y-m-d'),
+        'employment_type' => $user['employment_type'] ?? null,
+        'date_of_joining' => $user['date_of_joining'] ?? null,
         'dob' => $user['dob'] ?? '',
-        'gender' => 'Male',
-        'status' => $user['status'] ?? 'active',
+        'gender' => null,
+        'status' => $user['status'] ?? null,
 
         // Work Location & Geofence (stored during onboarding)
-        'work_location' => !empty($user['work_location']) ? $user['work_location'] : 'Tech Tower HQ',
+        'work_location' => $user['work_location'] ?? null,
         'is_field_sales' => (!empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive'),
         'base_lat' => (!empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive') && !empty($user['base_lat']) ? (float) $user['base_lat'] : null,
         'base_lng' => (!empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive') && !empty($user['base_lng']) ? (float) $user['base_lng'] : null,
         'base_address' => (!empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive') ? ($user['base_address'] ?? null) : null,
-        'registered_lat' => (empty($user['is_field_sales']) && strtolower($user['role'] ?? '') !== 'sales_executive') ? ($user['registered_lat'] !== null ? (float) $user['registered_lat'] : 21.14580000) : null,
-        'registered_lng' => (empty($user['is_field_sales']) && strtolower($user['role'] ?? '') !== 'sales_executive') ? ($user['registered_lng'] !== null ? (float) $user['registered_lng'] : 79.08820000) : null,
-        'registered_address' => (empty($user['is_field_sales']) && strtolower($user['role'] ?? '') !== 'sales_executive') ? (!empty($user['registered_address']) ? $user['registered_address'] : (!empty($user['work_location']) ? $user['work_location'] : 'Tech Tower HQ - Level 14, IT Park, Nagpur')) : null,
-        'geofence_radius' => 200,
+        'registered_lat' => (empty($user['is_field_sales']) && strtolower($user['role'] ?? '') !== 'sales_executive') ? ($user['registered_lat'] !== null ? (float) $user['registered_lat'] : null) : null,
+        'registered_lng' => (empty($user['is_field_sales']) && strtolower($user['role'] ?? '') !== 'sales_executive') ? ($user['registered_lng'] !== null ? (float) $user['registered_lng'] : null) : null,
+        'registered_address' => (empty($user['is_field_sales']) && strtolower($user['role'] ?? '') !== 'sales_executive') ? ($user['registered_address'] ?? null) : null,
+        'geofence_radius' => null,
 
         // Emergency Contacts (stored during onboarding)
         'emergency_contact_name' => !empty($user['emergency_contact_name']) ? $user['emergency_contact_name'] : 'Not Provided',
         'emergency_contact_phone' => !empty($user['emergency_contact_phone']) ? $user['emergency_contact_phone'] : 'Not Provided',
 
         // Bank Details (stored during onboarding)
-        'bank_name' => !empty($user['bank_name']) ? $user['bank_name'] : 'HDFC Bank',
-        'account_number' => !empty($user['account_number']) ? $user['account_number'] : '50100492817293',
-        'ifsc_code' => !empty($user['ifsc_code']) ? $user['ifsc_code'] : 'HDFC0001289',
-        'account_type' => 'Salary Account (Direct Disbursal)',
-        'account_status' => 'Active & Verified',
+        'bank_name' => $user['bank_name'] ?? null,
+        'account_number' => $user['account_number'] ?? null,
+        'ifsc_code' => $user['ifsc_code'] ?? null,
+        'account_type' => null,
+        'account_status' => null,
 
         // Salary & Compensation (stored during onboarding)
-        'annual_ctc' => !empty($user['annual_ctc']) ? $user['annual_ctc'] : '₹ 18,50,000 / yr',
-        'monthly_in_hand' => !empty($user['monthly_in_hand']) ? $user['monthly_in_hand'] : '₹ 1,32,500 / mo',
-        'disbursal_mode' => 'Direct Bank Transfer (NEFT/RTGS/IMPS)',
-        'payroll_cycle' => 'Monthly (1st of every month)',
+        'annual_ctc' => $user['annual_ctc'] ?? null,
+        'monthly_in_hand' => $user['monthly_in_hand'] ?? null,
+        'disbursal_mode' => null,
+        'payroll_cycle' => null,
 
         // Shift and Manager
         'shift' => $shiftData,

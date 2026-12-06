@@ -1,0 +1,82 @@
+[
+    {
+        "id": 47,
+        "employee_id": "WP-2610876",
+        "full_name": "Ritesh katre",
+        "email": "ritesh@yopmail.com",
+        "role": "hr",
+        "status": "active"
+    },
+    {
+        "id": 48,
+        "employee_id": "EMP-2026-0849",
+        "full_name": "Lucky Katre",
+        "email": "lucky@yopmail.com",
+        "role": "employee",
+        "status": "active"
+    },
+    {
+        "id": 51,
+        "employee_id": "EMP-SALES-001",
+        "full_name": "Vikram Sharma",
+        "email": "sales@yopmail.com",
+        "role": "sales_executive",
+        "status": "active"
+    },
+    {
+        "id": 52,
+        "employee_id": "WP-2610407",
+        "full_name": "Integration Test Employee",
+        "email": "employee_1793389165161@workpulse.io",
+        "role": "employee",
+        "status": "active"
+    },
+    {
+        "id": 53,
+        "employee_id": "WP-2610494",
+        "full_name": "Attendance Tester",
+        "email": "punch_test_1793389166428@workpulse.io",
+        "role": "employee",
+        "status": "active"
+    },
+    {
+        "id": 54,
+        "employee_id": "WP-2610150",
+        "full_name": "Live Module Tester",
+        "email": "module_test_1793389169504@workpulse.io",
+        "role": "employee",
+        "status": "active"
+    },
+    {
+        "id": 55,
+        "employee_id": "WP-2610266",
+        "full_name": "kunal joshi",
+        "email": "kunal@yopmail.com",
+        "role": "sales_executive",
+        "status": "active"
+    },
+    {
+        "id": 56,
+        "employee_id": "WP-2611164",
+        "full_name": "paras Dudharejiya",
+        "email": "paras@gmail.com",
+        "role": "Admin",
+        "status": "active"
+    },
+    {
+        "id": 57,
+        "employee_id": "WP-2612639",
+        "full_name": "WorkPulse Android QA",
+        "email": "android-qa-9c88843602@example.test",
+        "role": "employee",
+        "status": "active"
+    },
+    {
+        "id": 58,
+        "employee_id": "WP-2612950",
+        "full_name": "WorkPulse Chat QA",
+        "email": "chat-qa-f86321e3a7@example.test",
+        "role": "employee",
+        "status": "active"
+    }
+]
