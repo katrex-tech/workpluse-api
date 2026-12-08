@@ -20,6 +20,9 @@ require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth_check.php';
 require_once __DIR__ . '/../../config/liveness_verification_service.php';
 require_once __DIR__ . '/../../config/compreface_service.php';
+require_once __DIR__ . '/../../includes/AttendanceHelper.php';
+
+ensureAttendanceBreakColumns($pdo);
 
 // Parse input from multipart/form-data or JSON body
 $isMultipart = !empty($_FILES) || !empty($_POST);
@@ -377,7 +380,7 @@ try {
 
     // 5. Find open attendance record
     $select = $pdo->prepare('
-        SELECT id, punch_in, status
+        SELECT id, punch_in, status, is_on_break, break_started_at, total_break_seconds
         FROM attendance
         WHERE user_id = :user_id AND date = :today AND punch_out IS NULL
         ORDER BY id DESC
@@ -396,7 +399,14 @@ try {
 
     $inTimestamp = strtotime($openAttendance['punch_in']);
     $outTimestamp = strtotime($now);
-    $diffSeconds = max(0, $outTimestamp - $inTimestamp);
+    $totalBreakSeconds = max(0, (int) ($openAttendance['total_break_seconds'] ?? 0));
+    if (!empty($openAttendance['is_on_break']) && !empty($openAttendance['break_started_at'])) {
+        $breakStartTs = strtotime($openAttendance['break_started_at']);
+        if ($breakStartTs !== false) {
+            $totalBreakSeconds += max(0, $outTimestamp - $breakStartTs);
+        }
+    }
+    $diffSeconds = max(0, ($outTimestamp - $inTimestamp) - $totalBreakSeconds);
     $workingHours = round($diffSeconds / 3600, 2);
 
     $hours = floor($diffSeconds / 3600);
@@ -408,6 +418,9 @@ try {
         SET punch_out = :punch_out,
             working_hours = :working_hours,
             status = :status,
+            is_on_break = 0,
+            break_started_at = NULL,
+            total_break_seconds = :total_break_seconds,
             punch_out_latitude = :latitude,
             punch_out_longitude = :longitude,
             punch_out_address = :address
@@ -417,6 +430,7 @@ try {
         'punch_out' => $now,
         'working_hours' => $workingHours,
         'status' => 'completed',
+        'total_break_seconds' => $totalBreakSeconds,
         'latitude' => $latitude,
         'longitude' => $longitude,
         'address' => $address,

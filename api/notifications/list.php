@@ -39,7 +39,7 @@ try {
         SELECT id, user_id, title, message, is_read, created_at 
         FROM notifications 
         WHERE user_id = :user_id 
-        ORDER BY id DESC 
+        ORDER BY created_at DESC, id DESC 
         LIMIT 100
     ');
     $stmt->execute(['user_id' => $userId]);
@@ -47,13 +47,17 @@ try {
 
     $notifications = [];
     foreach ($rows as $row) {
+        $rawCreatedAt = (string) ($row['created_at'] ?? '');
+        $createdTs = $rawCreatedAt !== '' ? strtotime($rawCreatedAt) : false;
+        $isoCreatedAt = $createdTs !== false ? date('c', $createdTs) : $rawCreatedAt;
+
         $notifications[] = [
             'id' => (int) $row['id'],
             'user_id' => (int) $row['user_id'],
             'title' => (string) $row['title'],
             'message' => (string) ($row['message'] ?? ''),
             'is_read' => (bool) $row['is_read'],
-            'created_at' => (string) $row['created_at'],
+            'created_at' => $isoCreatedAt,
         ];
     }
 

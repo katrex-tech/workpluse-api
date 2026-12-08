@@ -18,6 +18,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
 
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth_check.php';
+require_once __DIR__ . '/../../includes/AttendanceHelper.php';
+
+ensureAttendanceBreakColumns($pdo);
 
 $userId = isset($_GET['user_id']) ? (int) $_GET['user_id'] : getAuthenticatedUserId(false);
 if (!$userId || $userId < 1) {
@@ -70,7 +73,8 @@ try {
 
     // 2. Fetch attendance records for the month
     $stmt = $pdo->prepare('
-        SELECT id, user_id, date, punch_in, punch_out, working_hours, status, latitude, longitude, address
+        SELECT id, user_id, date, punch_in, punch_out, working_hours, status,
+               is_on_break, break_started_at, total_break_seconds, latitude, longitude, address
         FROM attendance
         WHERE user_id = :user_id AND date LIKE :month_pattern
         ORDER BY date ASC, id ASC
@@ -272,8 +276,9 @@ try {
                     $lastOutTs = $outTs;
                 }
 
+                $breakSecs = max(0, (int) ($p['total_break_seconds'] ?? 0));
                 if ($inTs && $outTs) {
-                    $secs = max(0, $outTs - $inTs);
+                    $secs = max(0, ($outTs - $inTs) - $breakSecs);
                     $daySeconds += $secs;
                     if ($isUaeCountry) {
                         $uaeNightSeconds += $calcUaeNightSeconds($inTs, $outTs);
@@ -283,7 +288,12 @@ try {
                     if ($dStr < $todayDate) {
                         $missingPunchOutCount++;
                     } else {
-                        $secs = max(0, time() - $inTs);
+                        $activeBreak = 0;
+                        if (!empty($p['is_on_break']) && !empty($p['break_started_at'])) {
+                            $bsTs = strtotime($p['break_started_at']);
+                            if ($bsTs !== false) $activeBreak = max(0, time() - $bsTs);
+                        }
+                        $secs = max(0, (time() - $inTs) - ($breakSecs + $activeBreak));
                         $daySeconds += $secs;
                     }
                 }
@@ -379,14 +389,20 @@ try {
         $inStr = $inTs ? date('h:i A', $inTs) : '--:--';
         $outStr = $outTs ? date('h:i A', $outTs) : 'In Progress';
 
+        $breakSecs = max(0, (int) ($r['total_break_seconds'] ?? 0));
         $durationStr = '0h 00m';
         if ($inTs && $outTs) {
-            $secs = max(0, $outTs - $inTs);
+            $secs = max(0, ($outTs - $inTs) - $breakSecs);
             $h = floor($secs / 3600);
             $m = floor(($secs % 3600) / 60);
             $durationStr = "{$h}h {$m}m";
         } elseif ($inTs) {
-            $secs = max(0, time() - $inTs);
+            $activeBreak = 0;
+            if (!empty($r['is_on_break']) && !empty($r['break_started_at'])) {
+                $bsTs = strtotime($r['break_started_at']);
+                if ($bsTs !== false) $activeBreak = max(0, time() - $bsTs);
+            }
+            $secs = max(0, (time() - $inTs) - ($breakSecs + $activeBreak));
             $h = floor($secs / 3600);
             $m = floor(($secs % 3600) / 60);
             $durationStr = "{$h}h {$m}m";

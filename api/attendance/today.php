@@ -18,6 +18,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
 
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth_check.php';
+require_once __DIR__ . '/../../includes/AttendanceHelper.php';
 
 $userId = isset($_GET['user_id']) ? (int) $_GET['user_id'] : getAuthenticatedUserId(false);
 if (!$userId || $userId < 1) {
@@ -32,8 +33,11 @@ $today = date('Y-m-d');
 $now = time();
 
 try {
+    ensureAttendanceBreakColumns($pdo);
+
     $stmt = $pdo->prepare('
-        SELECT id, punch_in, punch_out, date, working_hours, status
+        SELECT id, punch_in, punch_out, date, working_hours, status,
+               is_on_break, break_started_at, total_break_seconds
         FROM attendance
         WHERE user_id = :user_id AND date = :today
         ORDER BY id DESC
@@ -44,20 +48,7 @@ try {
 
     if ($attendance) {
         $inTs = strtotime($attendance['punch_in']);
-        $outTs = $attendance['punch_out'] ? strtotime($attendance['punch_out']) : null;
-        $isPunchedIn = ($outTs === null);
-
-        $elapsedSeconds = $isPunchedIn ? max(0, $now - $inTs) : max(0, $outTs - $inTs);
-        $hours = floor($elapsedSeconds / 3600);
-        $mins = floor(($elapsedSeconds % 3600) / 60);
-        $hoursLogged = "{$hours}h " . str_pad((string)$mins, 2, '0', STR_PAD_LEFT) . 'm';
-
-        $totalShiftSeconds = 9 * 3600;
-        $percentComplete = min(100, (int) round(($elapsedSeconds / $totalShiftSeconds) * 100));
-        $remSeconds = max(0, $totalShiftSeconds - $elapsedSeconds);
-        $remHours = floor($remSeconds / 3600);
-        $remMins = floor(($remSeconds % 3600) / 60);
-        $remainingText = "{$remHours}h " . str_pad((string)$remMins, 2, '0', STR_PAD_LEFT) . 'm remaining';
+        $metrics = calculateAttendanceMetrics($attendance, $now);
 
         sendJsonResponse([
             'status' => 'success',
@@ -67,16 +58,20 @@ try {
                 'user_id' => $userId,
                 'date' => $today,
                 'date_formatted' => date('D, M d, Y'),
-                'is_punched_in' => $isPunchedIn,
+                'is_punched_in' => $metrics['is_punched_in'],
+                'is_on_break' => $metrics['is_on_break'],
+                'break_started_at' => $metrics['break_started_at'],
+                'total_break_seconds' => $metrics['total_break_seconds'],
+                'status_label' => $metrics['status_label'],
                 'punch_in' => $attendance['punch_in'],
                 'punch_out' => $attendance['punch_out'],
-                'clock_in_time' => date('h:i A', $inTs),
-                'clock_out_time' => $outTs ? date('h:i A', $outTs) : null,
-                'seconds_elapsed' => $elapsedSeconds,
-                'hours_logged' => $hoursLogged,
-                'percent_complete' => $percentComplete,
-                'remaining_text' => $remainingText,
-                'working_hours' => $attendance['working_hours'] !== null ? (float) $attendance['working_hours'] : round($elapsedSeconds / 3600, 2),
+                'clock_in_time' => $metrics['clock_in_time'],
+                'clock_out_time' => $metrics['clock_out_time'],
+                'seconds_elapsed' => $metrics['seconds_elapsed'],
+                'hours_logged' => $metrics['hours_logged'],
+                'percent_complete' => $metrics['percent_complete'],
+                'remaining_text' => $metrics['remaining_text'],
+                'working_hours' => $attendance['working_hours'] !== null ? (float) $attendance['working_hours'] : $metrics['working_hours'],
                 'status' => $attendance['status'],
                 'on_time' => ($inTs <= strtotime($today . ' 09:15:00')),
             ],
@@ -91,6 +86,10 @@ try {
                 'date' => $today,
                 'date_formatted' => date('D, M d, Y'),
                 'is_punched_in' => false,
+                'is_on_break' => false,
+                'break_started_at' => null,
+                'total_break_seconds' => 0,
+                'status_label' => 'Not Punched In',
                 'punch_in' => null,
                 'punch_out' => null,
                 'clock_in_time' => null,

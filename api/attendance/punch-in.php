@@ -20,6 +20,9 @@ require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth_check.php';
 require_once __DIR__ . '/../../config/liveness_verification_service.php';
 require_once __DIR__ . '/../../config/compreface_service.php';
+require_once __DIR__ . '/../../includes/AttendanceHelper.php';
+
+ensureAttendanceBreakColumns($pdo);
 
 // Parse input from multipart/form-data or JSON body
 $isMultipart = !empty($_FILES) || !empty($_POST);
@@ -426,8 +429,8 @@ try {
 
     // 6. Insert new attendance record
     $insert = $pdo->prepare('
-        INSERT INTO attendance (user_id, date, punch_in, status, latitude, longitude, address)
-        VALUES (:user_id, :date, :punch_in, :status, :latitude, :longitude, :address)
+        INSERT INTO attendance (user_id, date, punch_in, status, is_on_break, break_started_at, total_break_seconds, latitude, longitude, address)
+        VALUES (:user_id, :date, :punch_in, :status, 0, NULL, 0, :latitude, :longitude, :address)
     ');
     $insert->execute([
         'user_id' => $userId,
@@ -467,6 +470,8 @@ try {
             'punch_in' => $now,
             'clock_in_time' => $clockInFormatted,
             'is_punched_in' => true,
+            'is_on_break' => false,
+            'total_break_seconds' => 0,
             'status' => 'punched_in',
             'similarity' => $similarity ?? 1.0,
         ],

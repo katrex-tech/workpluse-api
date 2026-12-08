@@ -18,6 +18,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
 
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth_check.php';
+require_once __DIR__ . '/../../includes/AttendanceHelper.php';
+
+ensureAttendanceBreakColumns($pdo);
 
 $userId = isset($_GET['user_id']) ? (int) $_GET['user_id'] : getAuthenticatedUserId(false);
 if (!$userId || $userId < 1) {
@@ -211,7 +214,8 @@ try {
 
     // 2. Today's Attendance
     $attStmt = $pdo->prepare('
-        SELECT id, punch_in, punch_out, working_hours, status
+        SELECT id, punch_in, punch_out, working_hours, status,
+               is_on_break, break_started_at, total_break_seconds
         FROM attendance
         WHERE user_id = :user_id AND date = :today
         ORDER BY id DESC
@@ -221,6 +225,10 @@ try {
     $attendance = $attStmt->fetch();
 
     $isPunchedIn = false;
+    $isOnBreak = false;
+    $breakStartedAt = null;
+    $totalBreakSeconds = 0;
+    $statusLabel = 'Not Punched In';
     $clockInTime = null;
     $punchInDateTime = null;
     $punchOutDateTime = null;
@@ -234,23 +242,21 @@ try {
 
     if ($attendance) {
         $inTs = strtotime($attendance['punch_in']);
-        $outTs = $attendance['punch_out'] ? strtotime($attendance['punch_out']) : null;
-        $isPunchedIn = ($outTs === null);
+        $metrics = calculateAttendanceMetrics($attendance, $now, $totalShiftSeconds);
 
+        $isPunchedIn = $metrics['is_punched_in'];
+        $isOnBreak = $metrics['is_on_break'];
+        $breakStartedAt = $metrics['break_started_at'];
+        $totalBreakSeconds = $metrics['total_break_seconds'];
+        $statusLabel = $metrics['status_label'];
         $punchInDateTime = $attendance['punch_in'];
         $punchOutDateTime = $attendance['punch_out'];
-        $clockInTime = date('h:i A', $inTs);
-
-        $elapsedSeconds = $isPunchedIn ? max(0, $now - $inTs) : max(0, $outTs - $inTs);
-        $hours = floor($elapsedSeconds / 3600);
-        $mins = floor(($elapsedSeconds % 3600) / 60);
-        $hoursLogged = "{$hours}h " . str_pad((string)$mins, 2, '0', STR_PAD_LEFT) . 'm';
-
-        $percentComplete = min(100, (int) round(($elapsedSeconds / $totalShiftSeconds) * 100));
-        $remainingSeconds = max(0, $totalShiftSeconds - $elapsedSeconds);
-        $remHours = floor($remainingSeconds / 3600);
-        $remMins = floor(($remainingSeconds % 3600) / 60);
-        $remainingText = "{$remHours}h " . str_pad((string)$remMins, 2, '0', STR_PAD_LEFT) . 'm remaining';
+        $clockInTime = $metrics['clock_in_time'];
+        $elapsedSeconds = $metrics['seconds_elapsed'];
+        $hoursLogged = $metrics['hours_logged'];
+        $percentComplete = $metrics['percent_complete'];
+        $remainingSeconds = $metrics['remaining_seconds'];
+        $remainingText = $metrics['remaining_text'];
 
         $onTime = ($inTs <= strtotime($today . ' 09:15:00'));
     }
@@ -322,7 +328,10 @@ try {
             'unread_notifications' => $unreadCount,
             'attendance' => [
                 'is_punched_in' => $isPunchedIn,
-                'status_label' => $isPunchedIn ? 'Punched In (Active)' : 'Not Punched In',
+                'is_on_break' => $isOnBreak,
+                'break_started_at' => $breakStartedAt,
+                'total_break_seconds' => $totalBreakSeconds,
+                'status_label' => $statusLabel,
                 'clock_in_time' => $clockInTime ?? '09:12 AM',
                 'punch_in_datetime' => $punchInDateTime,
                 'punch_out_datetime' => $punchOutDateTime,
