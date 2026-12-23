@@ -49,7 +49,7 @@ $cleanEmail = strtolower($identifier);
 
 try {
     $stmt = $pdo->prepare('
-        SELECT id, employee_id, full_name, email, mobile, role, department, designation, status, otp, otp_expires_at, must_change_password
+        SELECT id, employee_id, full_name, email, mobile, role, department, designation, status, session_version, otp, otp_expires_at, must_change_password
         FROM users
         WHERE LOWER(email) = :email OR mobile = :mobile
         LIMIT 1
@@ -67,11 +67,12 @@ try {
         ], 404);
     }
 
-    if (isset($user['status']) && $user['status'] === 'inactive') {
+    if (($user['status'] ?? '') !== 'active') {
         sendJsonResponse([
             'status' => 'error',
-            'message' => 'This account has been deactivated.',
-        ], 403);
+            'error_code' => 'ACCOUNT_DEACTIVATED',
+            'message' => 'Your account has been deactivated. Please contact HR.',
+        ], 401);
     }
 
     // Verify OTP
@@ -103,6 +104,7 @@ try {
         'sub' => (string) $user['id'],
         'employee_id' => $user['employee_id'] ?? '',
         'role' => $user['role'] ?? 'member',
+        'session_version' => (int)$user['session_version'],
     ], $config['jwt_secret'], $config['jwt_expire']);
 
     sendJsonResponse([

@@ -21,9 +21,22 @@ function getAuthenticatedUserId(bool $required = false): ?int
         if ($payload && isset($payload['sub'])) {
             $uid = (int) $payload['sub'];
             if ($uid > 0) {
+                $active = $pdo->prepare("SELECT status, session_version FROM users WHERE id = ?");
+                $active->execute([$uid]);
+                $account = $active->fetch(PDO::FETCH_ASSOC);
+                if (!$account || $account['status'] !== 'active' ||
+                    (int)$account['session_version'] !== (int)($payload['session_version'] ?? 0)) {
+                    sendJsonResponse(['status'=>'error','error_code'=>'ACCOUNT_DEACTIVATED',
+                        'message'=>'Your account has been deactivated. Please contact HR.'], 401);
+                }
                 return $uid;
             }
         }
+    }
+
+    if ($required || $authHeader !== '') {
+        sendJsonResponse(['status'=>'error','error_code'=>'INVALID_SESSION',
+            'message'=>'Please sign in again.'],401);
     }
 
     // Fallback to user_id parameter from GET or parsed JSON body
@@ -41,14 +54,6 @@ function getAuthenticatedUserId(bool $required = false): ?int
                 return (int) $bodyUid;
             }
         }
-    }
-
-    if ($required) {
-        sendJsonResponse([
-            'status' => 'error',
-            'message' => 'Unauthorized or missing user identifier.',
-            'data' => null,
-        ], 401);
     }
 
     // Default fallback to first active user if in development environment

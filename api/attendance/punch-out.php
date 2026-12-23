@@ -21,6 +21,7 @@ require_once __DIR__ . '/../../config/auth_check.php';
 require_once __DIR__ . '/../../config/liveness_verification_service.php';
 require_once __DIR__ . '/../../config/compreface_service.php';
 require_once __DIR__ . '/../../includes/AttendanceHelper.php';
+require_once __DIR__ . '/../../includes/OfficeWorkflow.php';
 
 ensureAttendanceBreakColumns($pdo);
 
@@ -45,7 +46,7 @@ if ($isMultipart) {
     }
 }
 
-$userId = isset($input['user_id']) ? (int) $input['user_id'] : getAuthenticatedUserId(false);
+$userId = getAuthenticatedUserId(true);
 if (!$userId || $userId < 1) {
     sendJsonResponse([
         'status' => 'error',
@@ -82,9 +83,7 @@ try {
     }
 
     // 2. Biometric Face Verification & Lock Policy Check
-    $isFaceLocked = (defined('FACE_VERIFICATION_LOCKED') && FACE_VERIFICATION_LOCKED)
-        || !empty($input['face_locked'])
-        || !empty($_POST['face_locked']);
+    $isFaceLocked = defined('FACE_VERIFICATION_LOCKED') && FACE_VERIFICATION_LOCKED;
 
     $faceMatched = $isFaceLocked ? true : false;
     $similarity = 1.0;
@@ -348,41 +347,22 @@ try {
             }
         }
     } else {
-        // Standard Desk Employee Geofence verification
-        if ($officeLat !== null && $officeLng !== null) {
-            $earthRadius = 6371000;
-            $dLat = deg2rad($latitude - $officeLat);
-            $dLon = deg2rad($longitude - $officeLng);
-            $a = sin($dLat / 2) * sin($dLat / 2) +
-                 cos(deg2rad($officeLat)) * cos(deg2rad($latitude)) *
-                 sin($dLon / 2) * sin($dLon / 2);
-            $c = 2 * atan2(sqrt($a), sqrt(1 - $a));
-            $distanceMeters = round($earthRadius * $c);
-
-            if ($distanceMeters > $officeRadius) {
-                sendJsonResponse([
-                    'status' => 'error',
-                    'error_code' => 'OUT_OF_RANGE',
-                    'message' => "You are out of range ({$distanceMeters}m away). Allowed radius is {$officeRadius}m from {$officeName}. Please go to your assigned work location.",
-                    'data' => [
-                        'distance_meters' => $distanceMeters,
-                        'allowed_radius_meters' => $officeRadius,
-                        'company_name' => $officeName,
-                        'company_latitude' => $officeLat,
-                        'company_longitude' => $officeLng,
-                        'user_latitude' => $latitude,
-                        'user_longitude' => $longitude,
-                    ],
-                ], 403);
-            }
+        $officePosition = officeLocation($pdo, $user, ['latitude'=>$latitude,'longitude'=>$longitude]);
+        if ($officePosition['outside']) {
+            throw new OfficeWorkflowError('OUT_OF_RANGE', OFFICE_OUT_OF_RANGE, 403);
         }
     }
+
+    $pdo->beginTransaction();
+    $user = officeEmployee($pdo, $userId, true);
+    $today = date('Y-m-d');
+    $now = date('Y-m-d H:i:s');
 
     // 5. Find open attendance record
     $select = $pdo->prepare('
         SELECT id, punch_in, status, is_on_break, break_started_at, total_break_seconds
         FROM attendance
-        WHERE user_id = :user_id AND date = :today AND punch_out IS NULL
+        WHERE user_id = :user_id AND date >= DATE_SUB(:today, INTERVAL 1 DAY) AND punch_in IS NOT NULL AND punch_out IS NULL
         ORDER BY id DESC
         LIMIT 1
     ');
@@ -397,6 +377,7 @@ try {
         ], 404);
     }
 
+    $openAttendance = officeCloseActiveTypedBreak($pdo,$user,$openAttendance,$now);
     $inTimestamp = strtotime($openAttendance['punch_in']);
     $outTimestamp = strtotime($now);
     $totalBreakSeconds = max(0, (int) ($openAttendance['total_break_seconds'] ?? 0));
@@ -437,6 +418,7 @@ try {
         'id' => $openAttendance['id'],
     ]);
 
+    $pdo->commit();
     $clockInFormatted = date('h:i A', $inTimestamp);
     $clockOutFormatted = date('h:i A', $outTimestamp);
 
@@ -473,7 +455,11 @@ try {
             'similarity' => $similarity ?? 1.0,
         ],
     ], 200);
+} catch (OfficeWorkflowError $error) {
+    if ($pdo->inTransaction()) $pdo->rollBack();
+    sendJsonResponse(['status'=>'error','error_code'=>$error->errorCode,'message'=>$error->getMessage()],$error->getCode());
 } catch (PDOException $e) {
+    if ($pdo->inTransaction()) $pdo->rollBack();
     error_log('Punch-out failed: ' . $e->getMessage());
     sendJsonResponse([
         'status' => 'error',

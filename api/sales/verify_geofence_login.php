@@ -46,7 +46,7 @@ if ($identifier === '' || $password === '') {
 
 try {
     $stmt = $pdo->prepare('
-        SELECT id, employee_id, full_name, email, password, mobile, role, department, designation, status, must_change_password,
+        SELECT id, employee_id, full_name, email, password, mobile, role, department, designation, status, session_version, must_change_password,
                is_field_sales, daily_meeting_target, base_lat, base_lng, base_address, registered_lat, registered_lng, registered_address
         FROM users
         WHERE LOWER(email) = :email OR mobile = :mobile
@@ -75,12 +75,13 @@ try {
         ], 401);
     }
 
-    if (($user['status'] ?? 'active') === 'inactive') {
+    if (($user['status'] ?? '') !== 'active') {
         sendJsonResponse([
             'status' => 'error',
-            'message' => 'Your account has been deactivated. Please contact your HR or Super Admin.',
+            'error_code' => 'ACCOUNT_DEACTIVATED',
+            'message' => 'Your account has been deactivated. Please contact HR.',
             'data' => null,
-        ], 403);
+        ], 401);
     }
 
     $isFieldSales = !empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive';
@@ -149,6 +150,7 @@ try {
         'employee_id' => $user['employee_id'] ?? '',
         'role' => $user['role'] ?? 'employee',
         'is_field_sales' => $isFieldSales,
+        'session_version' => (int)$user['session_version'],
     ], $config['jwt_secret'], $config['jwt_expire']);
 
     sendJsonResponse([

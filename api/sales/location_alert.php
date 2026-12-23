@@ -40,7 +40,7 @@ if (!in_array($alertType, $allowedTypes, true)) {
 
 $lat = isset($input['latitude']) ? (float)$input['latitude'] : null;
 $lng = isset($input['longitude']) ? (float)$input['longitude'] : null;
-$message = trim($input['message'] ?? 'Live location chalu rakhna compulsory hai.');
+$message = trim($input['message'] ?? 'Keeping your live location ON is mandatory.');
 
 try {
     $stmt = $pdo->prepare('
@@ -62,7 +62,7 @@ try {
             'id' => (int) $pdo->lastInsertId(),
             'user_id' => $userId,
             'alert_type' => $alertType,
-            'alert_message' => 'Live location chalu rakhna compulsory hai.',
+            'alert_message' => 'Keeping your live location ON is mandatory.',
             'created_at' => date('Y-m-d H:i:s'),
         ],
     ], 201);

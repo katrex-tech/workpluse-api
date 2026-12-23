@@ -18,7 +18,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
 
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth_check.php';
-require_once __DIR__ . '/../../includes/AttendanceHelper.php';
+require_once __DIR__ . '/../../includes/OfficeWorkflow.php';
 
 $rawBody = file_get_contents('php://input');
 $input = [];
@@ -36,7 +36,7 @@ if (!empty($_POST)) {
     }
 }
 
-$userId = isset($input['user_id']) ? (int) $input['user_id'] : getAuthenticatedUserId(false);
+$userId = getAuthenticatedUserId(true);
 if (!$userId || $userId < 1) {
     sendJsonResponse([
         'status' => 'error',
@@ -60,12 +60,14 @@ $nowTs = strtotime($nowStr);
 
 try {
     ensureAttendanceBreakColumns($pdo);
+    $pdo->beginTransaction();
+    officeEmployee($pdo, $userId, true);
 
     $stmt = $pdo->prepare('
         SELECT id, user_id, date, punch_in, punch_out, working_hours, status,
                is_on_break, break_started_at, total_break_seconds
         FROM attendance
-        WHERE user_id = :user_id AND date = :today AND punch_out IS NULL
+        WHERE user_id = :user_id AND date >= DATE_SUB(:today, INTERVAL 1 DAY) AND punch_in IS NOT NULL AND punch_out IS NULL
         ORDER BY id DESC
         LIMIT 1
     ');
@@ -78,6 +80,10 @@ try {
             'message' => 'No active punch-in was found for today.',
             'data' => null,
         ], 404);
+    }
+
+    if (officeQuery($pdo, 'SELECT 1 FROM attendance_breaks WHERE attendance_id=? AND ended_at IS NULL', [$attendance['id']])->fetchColumn()) {
+        throw new OfficeWorkflowError('TYPED_BREAK_ACTIVE', 'End this break on the Attendance Breaks screen.');
     }
 
     $currentlyOnBreak = !empty($attendance['is_on_break']);
@@ -121,6 +127,7 @@ try {
     $stmt->execute(['user_id' => $userId, 'today' => $today]);
     $updated = $stmt->fetch(PDO::FETCH_ASSOC);
     $metrics = calculateAttendanceMetrics($updated, $nowTs);
+    $pdo->commit();
 
     sendJsonResponse([
         'status' => 'success',
@@ -134,7 +141,11 @@ try {
             'punch_in' => $updated['punch_in'],
         ], $metrics),
     ]);
+} catch (OfficeWorkflowError $error) {
+    if ($pdo->inTransaction()) $pdo->rollBack();
+    sendJsonResponse(['status'=>'error','error_code'=>$error->errorCode,'message'=>$error->getMessage()],$error->getCode());
 } catch (PDOException $e) {
+    if ($pdo->inTransaction()) $pdo->rollBack();
     error_log('Break toggle failed: ' . $e->getMessage());
     sendJsonResponse([
         'status' => 'error',

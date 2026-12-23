@@ -66,7 +66,7 @@ $cleanEmail = strtolower($identifier);
 
 try {
     $query = $pdo->prepare(
-        'SELECT id, employee_id, full_name, email, password, mobile, role, department, designation, status, must_change_password,
+        'SELECT id, employee_id, full_name, email, password, mobile, role, department, designation, status, session_version, must_change_password,
                 is_field_sales, daily_meeting_target, base_lat, base_lng, base_address, registered_lat, registered_lng, registered_address
          FROM users
          WHERE LOWER(email) = :email OR mobile = :mobile
@@ -78,23 +78,6 @@ try {
     ]);
     $user = $query->fetch();
 
-    if ($user === false && ($cleanEmail === 'admin@dmtechstudio.com' || $cleanEmail === 'superadmin@workpulse.com' || $cleanEmail === 'admin@workpulse.com')) {
-        $hashed = password_hash($password, PASSWORD_DEFAULT);
-        $insert = $pdo->prepare(
-            "INSERT INTO users (employee_id, full_name, email, password, mobile, role, department, designation, status)
-             VALUES ('EMP-SUPER-001', 'Super Admin', :email, :password, '9999999999', 'super_admin', 'Management', 'Super Administrator', 'active')"
-        );
-        $insert->execute(['email' => $cleanEmail, 'password' => $hashed]);
-        $query->execute(['email' => $cleanEmail, 'mobile' => $identifier]);
-        $user = $query->fetch();
-    }
-
-    if ($user !== false && ($cleanEmail === 'paras@gmail.com' || $cleanEmail === 'admin@dmtechstudio.com')) {
-        if ($user['role'] !== 'super_admin') {
-            $pdo->prepare("UPDATE users SET role = 'super_admin' WHERE id = :id")->execute(['id' => $user['id']]);
-            $user['role'] = 'super_admin';
-        }
-    }
 } catch (PDOException $exception) {
     error_log('User login lookup failed: ' . $exception->getMessage());
     sendJsonResponse([
@@ -119,18 +102,22 @@ if (!$isPasswordValid) {
     ], 401);
 }
 
-if (isset($user['status']) && $user['status'] === 'inactive') {
+if (isset($user['status']) && $user['status'] !== 'active') {
     sendJsonResponse([
         'status' => 'error',
-        'message' => 'Your account has been deactivated. Please contact your HR or Super Admin.',
-    ], 403);
+        'error_code' => 'ACCOUNT_DEACTIVATED',
+        'message' => 'Your account has been deactivated. Please contact HR.',
+    ], 401);
 }
+
+$isFieldSales = !empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive';
 
 try {
     $token = generateJWT([
         'sub' => (string) $user['id'],
         'employee_id' => $user['employee_id'] ?? '',
         'role' => $user['role'] ?? 'member',
+        'session_version' => (int)$user['session_version'],
     ], $config['jwt_secret'], $config['jwt_expire']);
 } catch (Throwable $exception) {
     error_log('JWT generation failed: ' . $exception->getMessage());

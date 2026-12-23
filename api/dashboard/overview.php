@@ -18,7 +18,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
 
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth_check.php';
-require_once __DIR__ . '/../../includes/AttendanceHelper.php';
+require_once __DIR__ . '/../../includes/OfficeWorkflow.php';
 
 ensureAttendanceBreakColumns($pdo);
 
@@ -235,9 +235,10 @@ try {
     $elapsedSeconds = 0;
     $hoursLogged = '0h 00m';
     $percentComplete = 0;
-    $totalShiftSeconds = 9 * 3600; // 32,400s
+    $totalShiftSeconds = officeRequiredSeconds($assignedShift);
     $remainingSeconds = $totalShiftSeconds;
-    $remainingText = '9h 00m remaining';
+    $requiredHours = sprintf('%dh %02dm', intdiv($totalShiftSeconds, 3600), intdiv($totalShiftSeconds % 3600, 60));
+    $remainingText = $requiredHours . ' remaining';
     $onTime = true;
 
     if ($attendance) {
@@ -363,7 +364,7 @@ try {
                 'lunch_time' => "$lunchStartFmt - $lunchEndFmt",
                 'personal_break' => "{$assignedShift['personal_break_minutes']} Mins",
                 'personal_break_minutes' => (int) ($assignedShift['personal_break_minutes'] ?? 35),
-                'total_hours' => '9 Hours',
+                'total_hours' => $requiredHours,
             ],
             'metrics' => [
                 'logged_today' => [
