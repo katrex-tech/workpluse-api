@@ -89,7 +89,15 @@ async def identify_face(
             processing_time_ms=elapsed_ms
         )
 
-    # For standard single-face capture, take primary detected face
+    # A targeted attendance check cannot choose one person from a group.
+    if target_user_id and len(probes) != 1:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "MULTIPLE_FACES_DETECTED",
+                "message": "Only one face is allowed for attendance verification.",
+            },
+        )
     probe = probes[0]
     probe_emb = probe["embedding"]
     detected_face = probe["detected_face"]

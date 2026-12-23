@@ -89,8 +89,7 @@ function officeBreakChange(PDO $pdo, array $employee, ?array $attendance, string
     $title = ucfirst($kind) . ' Break ' . ($start ? 'In' : 'Out');
     $seconds = 0;
     if ($start) {
-        $alreadyTaken = officeQuery($pdo, 'SELECT 1 FROM attendance_breaks b JOIN attendance a ON a.id=b.attendance_id WHERE a.user_id=? AND a.date=? AND b.kind=? LIMIT 1', [$employee['id'],$attendance['date'],$kind])->fetchColumn();
-        if ($alreadyTaken || $attendance['is_on_break']) throw new OfficeWorkflowError('BREAK_ALREADY_STARTED', 'This break was already taken or another break is active.');
+        if ($record || $attendance['is_on_break']) throw new OfficeWorkflowError('BREAK_ALREADY_STARTED', 'This break was already taken or another break is active.');
         officeQuery($pdo, 'INSERT INTO attendance_breaks (attendance_id,kind,started_at) VALUES (?,?,?)', [$attendance['id'],$kind,$now]);
         $id = (int) $pdo->lastInsertId();
         officeQuery($pdo, 'UPDATE attendance SET is_on_break=1, break_started_at=? WHERE id=?', [$now,$attendance['id']]);
@@ -137,7 +136,7 @@ function officeBreakSummary(PDO $pdo, ?array $attendance): array
 {
     $summary = ['tea' => ['status'=>'not_taken'], 'lunch' => ['status'=>'not_taken']];
     if ($attendance) {
-        $records = officeQuery($pdo, 'SELECT b.* FROM attendance_breaks b JOIN attendance a ON a.id=b.attendance_id WHERE a.user_id=? AND a.date=? ORDER BY b.started_at', [$attendance['user_id'],$attendance['date']]);
+        $records = officeQuery($pdo, 'SELECT * FROM attendance_breaks WHERE attendance_id=?', [$attendance['id']]);
         foreach ($records as $row) {
             $row['status'] = $row['ended_at'] ? 'completed' : 'on_break';
             if (!$row['ended_at']) $row['duration_seconds'] = max(0, time() - strtotime($row['started_at']));

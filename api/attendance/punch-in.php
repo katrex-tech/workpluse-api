@@ -83,7 +83,7 @@ try {
     }
 
     require_once __DIR__ . '/../../includes/AttendanceFace.php';
-    $similarity = verifyAttendanceFace($pdo, $config, $user, $input, 'attendance_in');
+    $match = verifyAttendanceFace($pdo, $config, $user, $input, 'attendance_in');
 
     // 4. Geofence Verification & Field Sales 5 KM Rule
     if ($latitude === null || $longitude === null) {
@@ -212,6 +212,7 @@ try {
 
     $pdo->beginTransaction();
     $user = officeEmployee($pdo, $userId, true);
+    assertAttendanceEnrollmentUnchanged($user, $match);
     $today = date('Y-m-d');
     $now = date('Y-m-d H:i:s');
 
@@ -289,7 +290,10 @@ try {
             'is_on_break' => false,
             'total_break_seconds' => 0,
             'status' => 'punched_in',
-            'similarity' => $similarity ?? 1.0,
+            'face_verification_policy' => ATTENDANCE_FACE_POLICY,
+            'face_matched' => true,
+            'similarity' => $match['similarity'],
+            'threshold' => $match['threshold'],
         ],
     ], 200);
 } catch (OfficeWorkflowError $error) {

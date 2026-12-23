@@ -9,7 +9,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
 
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth_check.php';
-require_once __DIR__ . '/../../config/compreface_service.php';
+require_once __DIR__ . '/../../includes/AttendanceFace.php';
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
@@ -44,6 +44,9 @@ if ($method === 'GET') {
             ], 404);
         }
 
+        header('Cache-Control: private, no-store');
+        $faceService = new CompreFaceService($config);
+        $faceReady = defined('FACE_VERIFICATION_LOCKED') && !FACE_VERIFICATION_LOCKED && $faceService->isConfigured();
         $faceImageUrl = null;
         $biometricProfile = null;
         if (!empty($user['face_data'])) {
@@ -85,7 +88,8 @@ if ($method === 'GET') {
                 'has_face_data' => (bool) $user['has_face_data'],
                 'biometric_profile' => $biometricProfile,
                 'compreface_image_id' => $user['compreface_image_id'] ?? null,
-                'compreface_enrolled' => !empty($user['compreface_image_id']),
+                'compreface_enrolled' => attendanceSubject($user) !== null,
+                'face_verification_policy' => $faceReady ? ATTENDANCE_FACE_POLICY : null,
                 'face_consent_given' => (bool) ($user['face_consent_given'] ?? false),
                 'face_consent_at' => $user['face_consent_at'] ?? null,
                 'is_field_sales' => !empty($user['is_field_sales']) || strtolower($user['role'] ?? '') === 'sales_executive',

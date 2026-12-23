@@ -25,7 +25,7 @@ if (defined('FACE_VERIFICATION_LOCKED') && FACE_VERIFICATION_LOCKED) {
     sendJsonResponse([
         'status' => 'error',
         'error_code' => 'FACE_VERIFICATION_LOCKED',
-        'message' => 'Face ID registration and verification are temporarily locked by administrator. Users can punch in/out using location verification.',
+        'message' => 'Face verification is disabled. Please contact HR.',
         'data' => null,
     ], 423);
 }
@@ -70,7 +70,7 @@ if (!$targetUser) {
 
 // Check for force replacement
 $forceReplace = in_array(strtolower($currentUser['role']), ['hr','admin','super_admin'], true) && isset($_POST['force_replace']) && ($_POST['force_replace'] === '1' || $_POST['force_replace'] === 'true');
-if (!empty($targetUser['face_registered']) && !empty($targetUser['compreface_subject']) && !$forceReplace) {
+if (!empty($targetUser['face_registered']) && !$forceReplace) {
     sendJsonResponse([
         'status' => 'error',
         'error_code' => 'FACE_ALREADY_REGISTERED',
@@ -140,7 +140,7 @@ if (!$tempFilePath || !file_exists($tempFilePath)) {
     ], 422);
 }
 
-// 5. Enroll in ArcFace CompreFace Microservice (if available)
+// 5. Mandatory enrollment in the same service used for both direct punches.
 $compreFaceService = new CompreFaceService($config);
 // Stage replacements separately so a poor image or an outage keeps the existing face valid.
 $previousSubject = $targetUser['compreface_subject'] ?: $targetUser['compreface_image_id'];

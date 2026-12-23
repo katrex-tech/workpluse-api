@@ -17,6 +17,10 @@ try {
     $employee = officeEmployee($pdo,$userId,!$read && $operation !== 'review');
     $attendance = officeOpenAttendance($pdo,$userId);
     $data = [];
+    if (!$read && in_array($operation, ['break', 'request'], true) && isset($input['attendance_id'])
+        && (!$attendance || (int)$input['attendance_id'] !== (int)$attendance['id'])) {
+        throw new OfficeWorkflowError('ATTENDANCE_CHANGED','Punch session changed. Refresh your breaks and try again.');
+    }
 
     if ($read && $operation === 'session') {
         $data = ['active'=>true, 'is_punched_in'=>$attendance !== null, 'is_field_sales'=>officeIsSales($employee)];
@@ -25,7 +29,9 @@ try {
         $breaks = officeBreakSummary($pdo,$period ?: null);
         $legacy = $attendance && $attendance['is_on_break']
             && $breaks['tea']['status'] !== 'on_break' && $breaks['lunch']['status'] !== 'on_break';
-        $data = ['is_punched_in'=>$attendance !== null,'breaks'=>$breaks,'legacy_on_break'=>$legacy];
+        $data = ['is_punched_in'=>$attendance !== null,
+            'attendance_id'=>$period ? (int)$period['id'] : null,'punch_in'=>$period['punch_in'] ?? null,
+            'breaks'=>$breaks,'legacy_on_break'=>$legacy];
     } elseif ($read && $operation === 'dashboard') {
         if (!officeIsHr($employee)) throw new OfficeWorkflowError('FORBIDDEN','HR access required.',403);
         $date = $input['date'] ?? date('Y-m-d');
@@ -39,9 +45,12 @@ try {
         $attendanceByUser = array_column($rows,null,'user_id');
         $lastLocationByAttendance = array_column($events,null,'attendance_id');
         $breaksByUser = [];
+        $breaksByAttendance = [];
         foreach ($breakRows as $record) {
             $record['status'] = $record['ended_at'] ? 'completed' : 'on_break';
+            if (!$record['ended_at']) $record['duration_seconds'] = max(0, time() - strtotime($record['started_at']));
             $breaksByUser[$record['user_id']][$record['kind']] = $record;
+            $breaksByAttendance[$record['attendance_id']][$record['kind']] = $record;
         }
         $workers = array_values(array_filter($workers,static fn($w)=>$w['status']==='active' || isset($attendanceByUser[$w['id']])));
         foreach ($workers as &$worker) {
@@ -50,7 +59,10 @@ try {
             $active = $date === date('Y-m-d') && $present && !$record['punch_out'];
             $worker['attendance'] = !$present ? 'absent' : ($active ? 'working' : 'present');
             $worker['outside'] = $active && ($lastLocationByAttendance[$record['id']]['event'] ?? '') === 'outside';
-            $worker['breaks'] = ($breaksByUser[$worker['id']] ?? []) + officeBreakSummary($pdo,null);
+            // The daily lunch lists include earlier shifts. Current punch details must not inherit them.
+            $empty = officeBreakSummary($pdo,null);
+            $worker['breaks'] = ($breaksByUser[$worker['id']] ?? []) + $empty;
+            $worker['current_breaks'] = $active ? (($breaksByAttendance[$record['id']] ?? []) + $empty) : null;
         }
         unset($worker);
         $data = ['employees'=>$workers,'requests'=>$requests];
@@ -63,7 +75,8 @@ try {
             if ($coordinates['outside']) throw new OfficeWorkflowError('OUT_OF_RANGE',OFFICE_OUT_OF_RANGE,403);
         }
         officeAction($pdo,$employee,$action,$coordinates,$now);
-        $data = ['is_punched_in'=>true,'breaks'=>officeBreakSummary($pdo,$attendance)];
+        $data = ['is_punched_in'=>true,'attendance_id'=>(int)$attendance['id'],'punch_in'=>$attendance['punch_in'],
+            'breaks'=>officeBreakSummary($pdo,$attendance)];
     } elseif (!$read && $operation === 'request') {
         $action = $input['action'] ?? '';
         $reason = trim(is_string($input['reason'] ?? null) ? $input['reason'] : '');

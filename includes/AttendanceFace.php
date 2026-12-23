@@ -1,12 +1,35 @@
 <?php
 require_once __DIR__ . '/../config/compreface_service.php';
 
-// Shared by both direct punches. Only the server's 1:1 result can authorize a punch.
-function verifyAttendanceFace(PDO $pdo, array $config, array $user, array $input, string $purpose): float
+const ATTENDANCE_FACE_POLICY = 'subject_match_v1';
+
+function attendanceSubject(array $user): ?string
 {
-    if (FACE_VERIFICATION_LOCKED) return 1.0;
-    $subject = $user['compreface_subject'] ?: $user['compreface_image_id'];
-    if (empty($user['face_registered']) || !$subject) {
+    $subject = trim((string)($user['compreface_subject'] ?? ''));
+    $image = trim((string)($user['compreface_image_id'] ?? ''));
+    if (empty($user['face_registered']) || ($subject === '' && $image === '')) return null;
+    if ($subject !== '' && $image !== '' && $subject !== $image) return null;
+    $id = $subject !== '' ? $subject : $image;
+    // Current service subjects are scoped to the employee who enrolled.
+    if (preg_match('/^wp_(\d+)(?:_|$)/D', $id, $m) && (int)$m[1] !== (int)$user['id']) return null;
+    return $id;
+}
+
+function assertAttendanceEnrollmentUnchanged(array $user, array $match): void
+{
+    if (attendanceSubject($user) !== $match['subject']) {
+        throw new OfficeWorkflowError('FACE_CHANGED', 'Your face enrollment changed. Please retry.', 409);
+    }
+}
+
+// Shared by both direct punches. Only the server's 1:1 result can authorize a punch.
+function verifyAttendanceFace(PDO $pdo, array $config, array $user, array $input, string $purpose): array
+{
+    if (FACE_VERIFICATION_LOCKED) {
+        throw new OfficeWorkflowError('FACE_VERIFICATION_LOCKED','Face verification is disabled. Please contact HR.',503);
+    }
+    $subject = attendanceSubject($user);
+    if ($subject === null) {
         throw new OfficeWorkflowError('FACE_NOT_REGISTERED', 'Register your face in Face Management first.', 403);
     }
     $file = $_FILES['file'] ?? $_FILES['image'] ?? $_FILES['face_image'] ?? null;
@@ -50,5 +73,5 @@ function verifyAttendanceFace(PDO $pdo, array $config, array $user, array $input
             'data'=>['face_matched'=>false,'similarity'=>$score,'threshold'=>$result['threshold'] ?? $service->getThreshold()]],
             $offline ? 503 : 403);
     }
-    return $score;
+    return ['subject'=>$subject, 'similarity'=>$score, 'threshold'=>$result['threshold']];
 }

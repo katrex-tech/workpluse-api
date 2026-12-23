@@ -18,14 +18,21 @@ class CompreFaceService
         }
         $cf = $config['compreface'] ?? [];
         $this->baseUrl = rtrim($cf['url'] ?? 'http://127.0.0.1:8000', '/');
-        $this->apiKey = trim($cf['api_key'] ?? 'wp_master_secret_key_2026');
-        $this->similarityThreshold = (float) ($cf['similarity_threshold'] ?? 0.65);
+        $production = in_array(strtolower($config['environment'] ?? ''), ['prod','production','live'], true)
+            || preg_match('/(^|\.)lovyamdelights\.com(:[0-9]+)?$/iD', $_SERVER['HTTP_HOST'] ?? '');
+        // Never authenticate a live deployment with the local development fallback.
+        $this->apiKey = trim($production ? (getenv('COMPREFACE_API_KEY') ?: '') : ($cf['api_key'] ?? ''));
+        $this->similarityThreshold = max(0.65, (float) ($cf['similarity_threshold'] ?? 0.65));
         $this->timeout = (int) ($cf['timeout'] ?? 15);
     }
 
     public function isConfigured(): bool
     {
-        return !empty($this->apiKey) && !empty($this->baseUrl);
+        $url = parse_url($this->baseUrl);
+        $safeTransport = ($url['scheme'] ?? '') === 'https' ||
+            (($url['scheme'] ?? '') === 'http' && in_array($url['host'] ?? '', ['localhost','127.0.0.1','[::1]'], true));
+        return $this->apiKey !== '' && !empty($url['host']) && $safeTransport
+            && $this->similarityThreshold <= 1 && function_exists('curl_init');
     }
 
     public function getThreshold(): float
@@ -84,13 +91,14 @@ class CompreFaceService
             error_log("Face Service addFace failed: " . $curlError);
             return [
                 'success' => false,
-                'error' => 'Unable to connect to Face Recognition backend at ' . $this->baseUrl . '. Ensure face-service is running.',
+                'error' => 'Face enrollment is temporarily unavailable.',
                 'code' => 'SERVICE_UNAVAILABLE',
             ];
         }
 
         $data = json_decode($response, true);
-        if ($httpCode >= 200 && $httpCode < 300 && isset($data['status']) && $data['status'] === 'enrolled') {
+        if ($httpCode >= 200 && $httpCode < 300 && ($data['status'] ?? null) === 'enrolled'
+            && ($data['user_id'] ?? null) === $subject) {
             return [
                 'success' => true,
                 'image_id' => $subject,
@@ -183,9 +191,18 @@ class CompreFaceService
         $data = json_decode($response, true);
         if ($httpCode >= 200 && $httpCode < 300 && isset($data['decision'])) {
             $decision = $data['decision'];
-            $isMatched = $decision === 'matched' && (string)($data['matched_user_id'] ?? '') === $imageId;
-            $similarity = isset($data['closest_candidate']['score']) ? (float) $data['closest_candidate']['score'] : 0.0;
-            $effectiveThreshold = isset($data['threshold_applied']) ? (float) $data['threshold_applied'] : $this->similarityThreshold;
+            $candidate = $data['closest_candidate'] ?? null;
+            $rawScore = $candidate['score'] ?? null;
+            $applied = $data['threshold_applied'] ?? null;
+            $hasScore = (is_float($rawScore) || is_int($rawScore)) && is_finite($rawScore)
+                && $rawScore >= -1 && $rawScore <= 1;
+            $validThreshold = (is_float($applied) || is_int($applied)) && $applied > 0 && $applied <= 1;
+            $similarity = $hasScore ? (float)$rawScore : 0.0;
+            $effectiveThreshold = max($this->similarityThreshold, $threshold ?? 0, $validThreshold ? $applied : 0);
+            $isMatched = $decision === 'matched' && $hasScore && $validThreshold
+                && ($data['matched_user_id'] ?? null) === $imageId
+                && ($candidate['user_id'] ?? null) === $imageId
+                && $similarity >= $effectiveThreshold;
 
             if ($isMatched) {
                 return [
@@ -213,6 +230,9 @@ class CompreFaceService
             }
         }
 
+        if ($httpCode >= 500 || $httpCode === 401 || $httpCode === 403 || !is_array($data)) {
+            return ['success'=>false, 'matched'=>false, 'code'=>'SERVICE_UNAVAILABLE'];
+        }
         $errorMessage = $data['error']['message'] ?? ($data['message'] ?? 'Identity verification rejected by neural engine.');
         return [
             'success' => false,
