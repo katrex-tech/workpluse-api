@@ -99,14 +99,31 @@ if (!function_exists('formatMediaUrl')) {
             return null;
         }
         $trimmed = trim($path);
-        if (str_starts_with($trimmed, 'http://') || str_starts_with($trimmed, 'https://') || str_starts_with($trimmed, 'data:')) {
+        // /api/... on the live host, /workpulse-api/api/... on XAMPP.
+        $host = $_SERVER['HTTP_HOST'] ?? 'lovyamdelights.com';
+        $live = preg_match('/^(?:www\.)?lovyamdelights\.com(?::\d+)?$/iD', $host);
+        $https = $live || (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off');
+        $script = $_SERVER['SCRIPT_NAME'] ?? '';
+        $api = strrpos($script, '/api/');
+        $mount = $api === false ? '' : substr($script, 0, $api);
+        $root = ($https ? 'https://' : 'http://') . $host . $mount;
+
+        // Repair old first-party photo URLs without rewriting external media.
+        if (preg_match('~^(?:https?:)?//~i', $trimmed)) {
+            $parts = parse_url($trimmed);
+            $source = strtolower($parts['host'] ?? '');
+            $sameHost = $source === strtolower((string)parse_url($root, PHP_URL_HOST));
+            $legacy = $live && preg_match('/^(?:(?:www\.)?lovyamdelights\.com|localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)$/D', $source);
+            if ((!$sameHost && !$legacy) ||
+                !preg_match('~^/(?:workpulse-api/)?uploads/profile_photos/~', $parts['path'] ?? '')) {
+                return $trimmed;
+            }
+            $trimmed = preg_replace('~^(?:https?:)?//[^/]+/~i', '', $trimmed);
+        } elseif (str_starts_with($trimmed, 'data:')) {
             return $trimmed;
         }
-
-        $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-        $host = $_SERVER['HTTP_HOST'] ?? 'lovyamdelights.com';
-        $cleanPath = ltrim($trimmed, '/');
-        return "$scheme://$host/workpulse-api/$cleanPath";
+        $path = preg_replace('~^workpulse-api/(?=uploads/)~', '', ltrim($trimmed, '/'));
+        return $root . '/' . $path;
     }
 }
 
