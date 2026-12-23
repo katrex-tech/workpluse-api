@@ -222,7 +222,7 @@ try {
         LIMIT 1
     ');
     $attStmt->execute(['user_id' => $userId, 'today' => $today]);
-    $attendance = $attStmt->fetch();
+    $attendance = officeOpenAttendance($pdo, $userId) ?: $attStmt->fetch();
 
     $isPunchedIn = false;
     $isOnBreak = false;

@@ -55,10 +55,6 @@ class CompreFaceService
             ];
         }
 
-        // 1. If subject already enrolled, delete prior enrollment to allow re-enrollment
-        $this->deleteFace($subject);
-
-        // 2. Perform enrollment
         $url = $this->baseUrl . '/v1/users/' . urlencode($subject) . '/face';
         $postData = [
             'file' => new CURLFile($filePath, 'image/jpeg', basename($filePath)),
@@ -187,7 +183,7 @@ class CompreFaceService
         $data = json_decode($response, true);
         if ($httpCode >= 200 && $httpCode < 300 && isset($data['decision'])) {
             $decision = $data['decision'];
-            $isMatched = ($decision === 'matched');
+            $isMatched = $decision === 'matched' && (string)($data['matched_user_id'] ?? '') === $imageId;
             $similarity = isset($data['closest_candidate']['score']) ? (float) $data['closest_candidate']['score'] : 0.0;
             $effectiveThreshold = isset($data['threshold_applied']) ? (float) $data['threshold_applied'] : $this->similarityThreshold;
 

@@ -31,7 +31,7 @@ if (defined('FACE_VERIFICATION_LOCKED') && FACE_VERIFICATION_LOCKED) {
 }
 
 // 1. Authenticated User Check
-$currentUser = getAuthenticatedUser(false);
+$currentUser = getAuthenticatedUser(true);
 $authUserId = $currentUser ? (int) $currentUser['id'] : getAuthenticatedUserId(false);
 
 if (!$authUserId || $authUserId < 1) {
@@ -69,7 +69,7 @@ if (!$targetUser) {
 }
 
 // Check for force replacement
-$forceReplace = isset($_POST['force_replace']) && ($_POST['force_replace'] === '1' || $_POST['force_replace'] === 'true');
+$forceReplace = in_array(strtolower($currentUser['role']), ['hr','admin','super_admin'], true) && isset($_POST['force_replace']) && ($_POST['force_replace'] === '1' || $_POST['force_replace'] === 'true');
 if (!empty($targetUser['face_registered']) && !empty($targetUser['compreface_subject']) && !$forceReplace) {
     sendJsonResponse([
         'status' => 'error',
@@ -83,7 +83,7 @@ if (!empty($targetUser['face_registered']) && !empty($targetUser['compreface_sub
 }
 
 // 3. Consent Verification
-$consent = $_POST['consent'] ?? 'true';
+$consent = $_POST['consent'] ?? false;
 if ($consent !== '1' && $consent !== 'true' && $consent !== true && $consent !== 1) {
     sendJsonResponse([
         'status' => 'error',
@@ -104,7 +104,11 @@ $savedRelativePath = null;
 $uploadedFile = $_FILES['file'] ?? $_FILES['image'] ?? $_FILES['face_image'] ?? null;
 
 if ($uploadedFile && !empty($uploadedFile['tmp_name']) && is_uploaded_file($uploadedFile['tmp_name'])) {
-    $ext = pathinfo($uploadedFile['name'] ?? 'face.jpg', PATHINFO_EXTENSION) ?: 'jpg';
+    $mime = @getimagesize($uploadedFile['tmp_name'])['mime'] ?? '';
+    $ext = ['image/jpeg'=>'jpg', 'image/png'=>'png', 'image/webp'=>'webp'][$mime] ?? null;
+    if (!$ext || $uploadedFile['size'] > 10485760) {
+        sendJsonResponse(['status'=>'error','message'=>'Use a valid face photo up to 10 MB.'],422);
+    }
     $fileName = 'face_' . $targetUserId . '_' . time() . '_' . substr(bin2hex(random_bytes(4)), 0, 8) . '.' . $ext;
     $destPath = $faceUploadDir . DIRECTORY_SEPARATOR . $fileName;
     if (move_uploaded_file($uploadedFile['tmp_name'], $destPath)) {
@@ -117,7 +121,7 @@ if ($uploadedFile && !empty($uploadedFile['tmp_name']) && is_uploaded_file($uplo
         $rawBase64 = substr($rawBase64, strpos($rawBase64, ',') + 1);
     }
     $decoded = base64_decode($rawBase64, true);
-    if ($decoded !== false) {
+    if ($decoded && strlen($decoded) <= 10485760 && @getimagesizefromstring($decoded)) {
         $fileName = 'face_' . $targetUserId . '_' . time() . '_' . substr(bin2hex(random_bytes(4)), 0, 8) . '.jpg';
         $destPath = $faceUploadDir . DIRECTORY_SEPARATOR . $fileName;
         if (file_put_contents($destPath, $decoded) !== false) {
@@ -138,42 +142,22 @@ if (!$tempFilePath || !file_exists($tempFilePath)) {
 
 // 5. Enroll in ArcFace CompreFace Microservice (if available)
 $compreFaceService = new CompreFaceService($config);
-$subjectId = (string) $targetUserId;
+// Stage replacements separately so a poor image or an outage keeps the existing face valid.
+$previousSubject = $targetUser['compreface_subject'] ?: $targetUser['compreface_image_id'];
+$subjectId = 'wp_' . $targetUserId . '_' . bin2hex(random_bytes(10));
 
-// If previously enrolled in microservice and force_replace, delete old enrollment first
-if ($forceReplace) {
-    try {
-        $compreFaceService->deleteFace($subjectId);
-    } catch (Exception $e) {
-        // Ignored if wasn't present
-    }
-}
-
-$cfResult = ['success' => false];
-$isServiceAvailable = false;
 try {
     $cfResult = $compreFaceService->addFace($tempFilePath, $subjectId);
-    $isServiceAvailable = !empty($cfResult['success']) || (($cfResult['code'] ?? '') !== 'SERVICE_UNAVAILABLE' && ($cfResult['code'] ?? '') !== 'SERVICE_NOT_CONFIGURED');
-} catch (Exception $e) {
-    error_log('CompreFace enrollment exception: ' . $e->getMessage());
-    $isServiceAvailable = false;
+} catch (Throwable $e) {
+    $cfResult = ['success'=>false, 'code'=>'SERVICE_UNAVAILABLE'];
 }
-
-// If AI service is available but rejected face due to quality or obstruction
-if ($isServiceAvailable && empty($cfResult['success'])) {
-    $errCode = $cfResult['code'] ?? 'ENROLLMENT_FAILED';
-    $errMsg = $cfResult['error'] ?? 'Biometric enrollment failed.';
-    $actionable = $cfResult['actionable_remedy'] ?? 'Please ensure face is centered, well-lit, and unobstructed.';
-
-    if ($errCode !== 'SERVICE_UNAVAILABLE' && $errCode !== 'SERVICE_NOT_CONFIGURED') {
-        sendJsonResponse([
-            'status' => 'error',
-            'error_code' => $errCode,
-            'message' => $errMsg,
-            'actionable_remedy' => $actionable,
-            'data' => null,
-        ], $errCode === 'USER_ALREADY_ENROLLED' ? 409 : 422);
-    }
+if (empty($cfResult['success'])) {
+    @unlink($tempFilePath);
+    $code = $cfResult['code'] ?? 'ENROLLMENT_FAILED';
+    $offline = in_array($code, ['SERVICE_UNAVAILABLE', 'SERVICE_NOT_CONFIGURED'], true);
+    sendJsonResponse(['status'=>'error','error_code'=>$code,
+        'message'=>$offline ? 'Face enrollment service is unavailable. Please try again.' : ($cfResult['error'] ?? 'Face enrollment failed.'),
+        'actionable_remedy'=>$cfResult['actionable_remedy'] ?? null, 'data'=>null], $offline ? 503 : 422);
 }
 
 // 6. Update MySQL User Record with Enrolled Face
@@ -190,7 +174,7 @@ $faceDataJson = json_encode([
     'model_checksum' => $cfResult['model_checksum'] ?? null,
     'thumbnail_url' => $cfResult['thumbnail_url'] ?? null,
     'biometric_profile' => $biometricProfile,
-    'mode' => !empty($cfResult['success']) ? 'ai_vector' : 'mlkit_landmarks',
+    'mode' => 'ai_vector',
 ], JSON_UNESCAPED_SLASHES);
 
 try {
@@ -203,7 +187,7 @@ try {
             face_consent_given = 1,
             face_consent_at = :consent_at,
             face_registered_at = :reg_at
-        WHERE id = :id
+        WHERE id = :id AND compreface_subject <=> :previous_subject
     ');
     $updateStmt->execute([
         'face_data' => $faceDataJson,
@@ -211,9 +195,20 @@ try {
         'cf_sub' => $subjectId,
         'consent_at' => $now,
         'reg_at' => $now,
+        'previous_subject' => $targetUser['compreface_subject'],
         'id' => $targetUserId,
     ]);
 
+    if ($updateStmt->rowCount() !== 1) {
+        throw new RuntimeException('Face enrollment changed during capture.');
+    }
+    if ($previousSubject) {
+        try {
+            $compreFaceService->deleteFace($previousSubject);
+        } catch (Throwable $error) {
+            error_log('Could not retire the previous face reference.');
+        }
+    }
     sendJsonResponse([
         'status' => 'success',
         'message' => 'Face registered successfully in biometric system.',
@@ -225,7 +220,9 @@ try {
             'thumbnail_url' => $cfResult['thumbnail_url'] ?? null,
         ],
     ], 200);
-} catch (PDOException $e) {
+} catch (Throwable $e) {
+    @unlink($tempFilePath);
+    $compreFaceService->deleteFace($subjectId);
     error_log('Database error updating face record: ' . $e->getMessage());
     sendJsonResponse([
         'status' => 'error',

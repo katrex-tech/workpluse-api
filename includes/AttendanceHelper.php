@@ -53,7 +53,7 @@ if (!function_exists('calculateAttendanceMetrics')) {
         $hoursLogged = "{$hours}h " . str_pad((string) $mins, 2, '0', STR_PAD_LEFT) . 'm';
 
         $percentComplete = $totalShiftSeconds > 0
-            ? min(100, (int) round(($elapsedSeconds / $totalShiftSeconds) * 100))
+            ? min(100, (int) floor(($elapsedSeconds / $totalShiftSeconds) * 100))
             : 0;
         $remainingSeconds = max(0, $totalShiftSeconds - $elapsedSeconds);
         $remHours = (int) floor($remainingSeconds / 3600);

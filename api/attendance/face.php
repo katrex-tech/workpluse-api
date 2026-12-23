@@ -14,7 +14,7 @@ require_once __DIR__ . '/../../config/compreface_service.php';
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
 if ($method === 'GET') {
-    $userId = getAuthenticatedUserId(false);
+    $userId = getAuthenticatedUserId(true);
     if (!$userId || $userId < 1) {
         sendJsonResponse([
             'status' => 'error',
@@ -63,9 +63,6 @@ if ($method === 'GET') {
             } elseif (str_starts_with($rawFaceData, 'data:image')) {
                 $faceImageUrl = $rawFaceData;
             }
-        }
-        if ($faceImageUrl === null && !empty($user['profile_photo'])) {
-            $faceImageUrl = formatMediaUrl($user['profile_photo']);
         }
 
         // Check for pending face change request
@@ -125,7 +122,7 @@ if ($method === 'GET') {
     }
 
     $action = $input['action'] ?? $_GET['action'] ?? 'register';
-    $userId = isset($input['user_id']) ? (int) $input['user_id'] : getAuthenticatedUserId(false);
+    $userId = getAuthenticatedUserId(true);
 
     if (!$userId || $userId < 1) {
         sendJsonResponse([
@@ -135,179 +132,17 @@ if ($method === 'GET') {
         ], 422);
     }
 
-    if ($action === 'delete') {
-        try {
-            $cfStmt = $pdo->prepare('SELECT compreface_subject, compreface_image_id FROM users WHERE id = :id LIMIT 1');
-            $cfStmt->execute(['id' => $userId]);
-            $oldRow = $cfStmt->fetch(PDO::FETCH_ASSOC);
-            $subToDelete = $oldRow['compreface_subject'] ?? $oldRow['compreface_image_id'] ?? (string) $userId;
-
-            if ($subToDelete) {
-                try {
-                    $cfService = new CompreFaceService($config);
-                    $cfService->deleteFace($subToDelete);
-                } catch (Exception $e) {
-                    error_log('Failed to delete CompreFace face: ' . $e->getMessage());
-                }
-            }
-
-            $update = $pdo->prepare('
-                UPDATE users
-                SET face_registered = 0,
-                    face_data = NULL,
-                    compreface_image_id = NULL,
-                    compreface_subject = NULL,
-                    face_consent_given = 0,
-                    face_consent_at = NULL,
-                    face_registered_at = NULL,
-                    registered_lat = NULL,
-                    registered_lng = NULL,
-                    registered_address = NULL
-                WHERE id = :id
-            ');
-            $update->execute(['id' => $userId]);
-
-            sendJsonResponse([
-                'status' => 'success',
-                'message' => 'Registered face removed successfully.',
-                'data' => [
-                    'user_id' => $userId,
-                    'face_registered' => false,
-                ],
-            ]);
-        } catch (PDOException $e) {
-            error_log('Failed to delete face: ' . $e->getMessage());
-            sendJsonResponse([
-                'status' => 'error',
-                'message' => 'Failed to remove face registration.',
-                'data' => null,
-            ], 500);
-        }
+    if ($action !== 'delete') {
+        // Legacy JSON clients must meet the same consent and enrollment rules.
+        $_POST = $input;
+        require __DIR__ . '/face-enroll.php';
+        exit;
     }
+}
 
-    // Default action is 'register'
-    $faceData = $input['face_data'] ?? null;
-    if (empty($faceData)) {
-        sendJsonResponse([
-            'status' => 'error',
-            'message' => 'Face biometric data is required for registration.',
-            'data' => null,
-        ], 422);
-    }
-
-    $latitude = isset($input['latitude']) ? (float) $input['latitude'] : null;
-    $longitude = isset($input['longitude']) ? (float) $input['longitude'] : null;
-    $address = isset($input['address']) && is_string($input['address']) ? trim($input['address']) : null;
-    $now = date('Y-m-d H:i:s');
-
-    // If faceData contains base64 image data, persist as image file
-    $faceUploadDir = __DIR__ . '/../../uploads/face_photos';
-    if (!is_dir($faceUploadDir)) {
-        @mkdir($faceUploadDir, 0777, true);
-    }
-
-    $savedFacePath = null;
-    if (is_string($faceData)) {
-        if (preg_match('/^data:image\/(\w+);base64,/', $faceData, $matches)) {
-            $imgRaw = substr($faceData, strpos($faceData, ',') + 1);
-            $ext = strtolower($matches[1]) === 'png' ? 'png' : 'jpg';
-            $decoded = base64_decode($imgRaw, true);
-            if ($decoded !== false) {
-                $fname = 'face_' . $userId . '_' . time() . '.' . $ext;
-                if (file_put_contents($faceUploadDir . DIRECTORY_SEPARATOR . $fname, $decoded) !== false) {
-                    $savedFacePath = 'uploads/face_photos/' . $fname;
-                    $faceData = $savedFacePath;
-                }
-            }
-        } elseif (strlen($faceData) > 500 && !str_starts_with($faceData, 'http') && !str_starts_with($faceData, 'uploads/')) {
-            $decoded = base64_decode($faceData, true);
-            if ($decoded !== false) {
-                $fname = 'face_' . $userId . '_' . time() . '.jpg';
-                if (file_put_contents($faceUploadDir . DIRECTORY_SEPARATOR . $fname, $decoded) !== false) {
-                    $savedFacePath = 'uploads/face_photos/' . $fname;
-                    $faceData = $savedFacePath;
-                }
-            }
-        }
-    }
-
-    $cfSubject = (string) $userId;
-    if ($savedFacePath && file_exists(__DIR__ . '/../../' . $savedFacePath)) {
-        try {
-            $cfService = new CompreFaceService($config);
-            $cfService->addFace(__DIR__ . '/../../' . $savedFacePath, $cfSubject);
-        } catch (Exception $e) {
-            error_log('CompreFace enrollment in face.php warning: ' . $e->getMessage());
-        }
-    }
-
-    $uCheck = $pdo->prepare('SELECT is_field_sales, role FROM users WHERE id = :id LIMIT 1');
-    $uCheck->execute(['id' => $userId]);
-    $uRow = $uCheck->fetch();
-    $isField = (!empty($uRow['is_field_sales']) || strtolower($uRow['role'] ?? '') === 'sales_executive');
-
-    try {
-        if ($isField) {
-            $update = $pdo->prepare('
-                UPDATE users
-                SET face_registered = 1,
-                    face_data = :face_data,
-                    compreface_image_id = :cf_img_id,
-                    compreface_subject = :cf_sub,
-                    face_registered_at = :face_registered_at,
-                    base_lat = :latitude,
-                    base_lng = :longitude,
-                    base_address = :address
-                WHERE id = :id
-            ');
-        } else {
-            $update = $pdo->prepare('
-                UPDATE users
-                SET face_registered = 1,
-                    face_data = :face_data,
-                    compreface_image_id = :cf_img_id,
-                    compreface_subject = :cf_sub,
-                    face_registered_at = :face_registered_at,
-                    registered_lat = :latitude,
-                    registered_lng = :longitude,
-                    registered_address = :address
-                WHERE id = :id
-            ');
-        }
-        $update->execute([
-            'face_data' => $faceData,
-            'cf_img_id' => $cfSubject,
-            'cf_sub' => $cfSubject,
-            'face_registered_at' => $now,
-            'latitude' => $latitude,
-            'longitude' => $longitude,
-            'address' => $address,
-            'id' => $userId,
-        ]);
-
-        sendJsonResponse([
-            'status' => 'success',
-            'message' => 'Face registered successfully with location.',
-            'data' => [
-                'user_id' => $userId,
-                'face_registered' => true,
-                'face_registered_at' => $now,
-                'registered_lat' => $latitude,
-                'registered_lng' => $longitude,
-                'registered_address' => $address,
-                'face_image_url' => formatMediaUrl($faceData),
-            ],
-        ], 200);
-    } catch (PDOException $e) {
-        error_log('Failed to register face: ' . $e->getMessage());
-        sendJsonResponse([
-            'status' => 'error',
-            'message' => 'Failed to register face: ' . $e->getMessage(),
-            'data' => null,
-        ], 500);
-    }
-} elseif ($method === 'DELETE') {
-    $userId = isset($_GET['user_id']) ? (int) $_GET['user_id'] : getAuthenticatedUserId(false);
+if ($method === 'DELETE' || ($method === 'POST' && $action === 'delete')) {
+    requireRole(['hr', 'admin', 'super_admin']);
+    $userId = getAuthenticatedUserId(true);
 
     if (!$userId || $userId < 1) {
         sendJsonResponse([
@@ -338,10 +173,7 @@ if ($method === 'GET') {
                 compreface_subject = NULL,
                 face_consent_given = 0,
                 face_consent_at = NULL,
-                face_registered_at = NULL,
-                registered_lat = NULL,
-                registered_lng = NULL,
-                registered_address = NULL
+                face_registered_at = NULL
             WHERE id = :id
         ');
         $update->execute(['id' => $userId]);

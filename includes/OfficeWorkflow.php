@@ -140,6 +140,7 @@ function officeBreakSummary(PDO $pdo, ?array $attendance): array
         $records = officeQuery($pdo, 'SELECT b.* FROM attendance_breaks b JOIN attendance a ON a.id=b.attendance_id WHERE a.user_id=? AND a.date=? ORDER BY b.started_at', [$attendance['user_id'],$attendance['date']]);
         foreach ($records as $row) {
             $row['status'] = $row['ended_at'] ? 'completed' : 'on_break';
+            if (!$row['ended_at']) $row['duration_seconds'] = max(0, time() - strtotime($row['started_at']));
             $summary[$row['kind']] = $row;
         }
     }
@@ -152,6 +153,6 @@ function officeRequiredSeconds(array $shift): int
         if (!$from || !$to) return 0;
         return (strtotime("2000-01-02 $to") - strtotime("2000-01-01 $from")) % 86400;
     };
-    $span = $duration($shift['start_time'] ?? null,$shift['end_time'] ?? null);
-    return max(0,$span - $duration($shift['lunch_start'] ?? null,$shift['lunch_end'] ?? null) - max(0,(int)($shift['personal_break_minutes'] ?? 0))*60);
+    // The target is the full assigned span. Actual breaks pause worked time once.
+    return $duration($shift['start_time'] ?? null, $shift['end_time'] ?? null);
 }

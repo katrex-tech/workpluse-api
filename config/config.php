@@ -53,7 +53,7 @@ $config = [
 // 3. Face verification / registration policy
 // When set to true, face verification & registration are locked/bypassed
 // allowing users to log in and punch in/out using GPS location verification only.
-defined('FACE_VERIFICATION_LOCKED') || define('FACE_VERIFICATION_LOCKED', true);
+defined('FACE_VERIFICATION_LOCKED') || define('FACE_VERIFICATION_LOCKED', false);
 
 ini_set('display_errors', '0');
 error_reporting(E_ALL);
