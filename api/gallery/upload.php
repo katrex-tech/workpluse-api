@@ -16,7 +16,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
     ], 405);
 }
 
-require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../config/auth_check.php';
+$uploader = requireRole(['hr','admin','super_admin']);
+$uploadedBy = (int)$uploader['id'];
 
 $isMultipart = isset($_SERVER['CONTENT_TYPE'])
     && stripos($_SERVER['CONTENT_TYPE'], 'multipart/form-data') === 0;
@@ -50,22 +52,16 @@ $folderId = is_string($folderIdInput) || is_int($folderIdInput)
         'options' => ['min_range' => 1],
     ])
     : false;
-$uploadedByInput = $input['uploaded_by'] ?? null;
-$uploadedBy = is_string($uploadedByInput) || is_int($uploadedByInput)
-    ? filter_var($uploadedByInput, FILTER_VALIDATE_INT, [
-        'options' => ['min_range' => 1],
-    ])
-    : false;
 $imageUrl = isset($input['image_url']) && is_string($input['image_url'])
     ? trim($input['image_url'])
     : '';
 $file = $_FILES['image'] ?? null;
 $storedFilePath = null;
 
-if ($folderId === false || $uploadedBy === false) {
+if ($folderId === false) {
     sendJsonResponse([
         'status' => false,
-        'message' => 'Valid folder_id and uploaded_by are required.',
+        'message' => 'Choose a gallery folder.',
         'data' => [],
     ], 422);
 }
@@ -79,6 +75,9 @@ if ($file !== null) {
         ], 400);
     }
 
+    if (in_array($file['error'], [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) {
+        sendJsonResponse(['status'=>false, 'message'=>'This image exceeds the server upload limit.'], 413);
+    }
     if ($file['error'] !== UPLOAD_ERR_OK) {
         sendJsonResponse([
             'status' => false,
@@ -113,14 +112,18 @@ if ($file !== null) {
         'image/gif' => 'gif',
         'image/webp' => 'webp',
     ];
-    if (!isset($allowedImageTypes[$mimeType])) {
+    $info = @getimagesize($file['tmp_name']);
+    if (!isset($allowedImageTypes[$mimeType]) || !$info || ($info['mime'] ?? '') !== $mimeType
+        || $info[0] < 1 || $info[1] < 1) {
         sendJsonResponse([
             'status' => false,
             'message' => 'Only JPEG, PNG, GIF, and WebP images are allowed.',
             'data' => [],
         ], 415);
     }
-} elseif ($imageUrl === '' || strlen($imageUrl) > 2048) {
+} elseif (strlen($imageUrl) > 255 ||
+    !(preg_match('~^uploads/gallery/[a-zA-Z0-9._-]+\.(?:jpe?g|png|gif|webp)$~iD', $imageUrl) ||
+      (filter_var($imageUrl, FILTER_VALIDATE_URL) && in_array(parse_url($imageUrl, PHP_URL_SCHEME), ['http','https'],true)))) {
     sendJsonResponse([
         'status' => false,
         'message' => 'Provide a valid image_url or upload an image file using the image field.',
@@ -141,16 +144,6 @@ try {
         ], 404);
     }
 
-    $userQuery = $pdo->prepare('SELECT id FROM users WHERE id = :id LIMIT 1');
-    $userQuery->execute(['id' => $uploadedBy]);
-    if ($userQuery->fetch() === false) {
-        sendJsonResponse([
-            'status' => false,
-            'message' => 'Uploader not found.',
-            'data' => [],
-        ], 404);
-    }
-
     if ($file !== null) {
         $uploadDirectory = __DIR__ . '/../../uploads/gallery';
         if (!is_dir($uploadDirectory) && !mkdir($uploadDirectory, 0755, true) && !is_dir($uploadDirectory)) {
@@ -167,6 +160,7 @@ try {
         $imageUrl = 'uploads/gallery/' . $fileName;
     }
 
+    $pdo->beginTransaction();
     $insert = $pdo->prepare(
         'INSERT INTO gallery_images (folder_id, image_url, uploaded_by)
          VALUES (:folder_id, :image_url, :uploaded_by)'
@@ -177,18 +171,12 @@ try {
         'uploaded_by' => $uploadedBy,
     ]);
     $imageId = (int) $pdo->lastInsertId();
-} catch (PDOException $exception) {
-    if ($storedFilePath !== null && is_file($storedFilePath)) {
-        unlink($storedFilePath);
-    }
-
-    error_log('Gallery image creation failed: ' . $exception->getMessage());
-    sendJsonResponse([
-        'status' => false,
-        'message' => 'Unable to save gallery image.',
-        'data' => [],
-    ], 500);
+    // The first successful upload fills an empty cover without replacing a custom cover.
+    $cover = $pdo->prepare("UPDATE gallery_folders SET cover_image = ? WHERE id = ? AND (cover_image IS NULL OR cover_image = '')");
+    $cover->execute([$imageUrl, $folderId]);
+    $pdo->commit();
 } catch (Throwable $exception) {
+    if ($pdo->inTransaction()) $pdo->rollBack();
     if ($storedFilePath !== null && is_file($storedFilePath)) {
         unlink($storedFilePath);
     }

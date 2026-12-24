@@ -16,7 +16,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
     ], 405);
 }
 
-require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../config/auth_check.php';
+$creator = requireRole(['hr','admin','super_admin']);
+$createdBy = (int)$creator['id'];
 
 try {
     $input = json_decode(file_get_contents('php://input'), true, 512, JSON_THROW_ON_ERROR);
@@ -39,36 +41,20 @@ if (!is_array($input)) {
 $folderName = isset($input['folder_name']) && is_string($input['folder_name'])
     ? trim($input['folder_name'])
     : '';
-$createdByInput = $input['created_by'] ?? null;
-$createdBy = is_string($createdByInput) || is_int($createdByInput)
-    ? filter_var($createdByInput, FILTER_VALIDATE_INT, [
-        'options' => ['min_range' => 1],
-    ])
-    : false;
 $coverImage = $input['cover_image'] ?? null;
 
-if (
-    $folderName === ''
-    || strlen($folderName) > 255
-    || $createdBy === false
-    || ($coverImage !== null && (!is_string($coverImage) || strlen($coverImage) > 2048))
-) {
-    sendJsonResponse([
-        'status' => false,
-        'message' => 'A valid folder_name and created_by are required. cover_image must be a string when provided.',
-        'data' => [],
-    ], 422);
+if ($folderName === '' || mb_strlen($folderName, 'UTF-8') > 100 || preg_match('/[\x00-\x1F\x7F]/u', $folderName)) {
+    sendJsonResponse(['status'=>false, 'message'=>'Enter a folder name of 1 to 100 characters.'], 422);
+}
+if ($coverImage !== null && (!is_string($coverImage) || strlen($coverImage) > 255)) {
+    sendJsonResponse(['status'=>false, 'message'=>'Invalid folder cover.'], 422);
 }
 
 try {
-    $userQuery = $pdo->prepare('SELECT id FROM users WHERE id = :id LIMIT 1');
-    $userQuery->execute(['id' => $createdBy]);
-    if ($userQuery->fetch() === false) {
-        sendJsonResponse([
-            'status' => false,
-            'message' => 'Creator not found.',
-            'data' => [],
-        ], 404);
+    $existing = $pdo->prepare('SELECT 1 FROM gallery_folders WHERE folder_name = ? LIMIT 1');
+    $existing->execute([$folderName]);
+    if ($existing->fetchColumn()) {
+        sendJsonResponse(['status'=>false, 'message'=>'This folder name is already in use.'], 409);
     }
 
     $insert = $pdo->prepare(
@@ -95,6 +81,9 @@ sendJsonResponse([
     'message' => 'Gallery folder created successfully.',
     'data' => [
         'id' => $folderId,
+        'created_by' => $createdBy,
+        'total_images' => 0,
+        'cover_image' => $coverImage,
         'folder_name' => $folderName,
     ],
 ], 201);

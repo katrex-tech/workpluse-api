@@ -37,11 +37,22 @@ try {
         $date = $input['date'] ?? date('Y-m-d');
         $parsed = is_string($date) ? DateTimeImmutable::createFromFormat('!Y-m-d',$date) : false;
         if (!$parsed || $parsed->format('Y-m-d') !== $date) throw new OfficeWorkflowError('INVALID_DATE','Select a valid date.',422);
-        $workers = $pdo->query("SELECT id,employee_id,full_name,department,status FROM users ORDER BY full_name")->fetchAll(PDO::FETCH_ASSOC);
+        $workers = $pdo->query("SELECT id,employee_id,full_name,department,designation,status FROM users ORDER BY full_name")->fetchAll(PDO::FETCH_ASSOC);
         $rows = officeQuery($pdo,'SELECT * FROM attendance WHERE date=? ORDER BY id',[$date])->fetchAll(PDO::FETCH_ASSOC);
         $breakRows = officeQuery($pdo,'SELECT b.*,a.user_id FROM attendance_breaks b JOIN attendance a ON a.id=b.attendance_id WHERE a.date=? ORDER BY b.id',[$date])->fetchAll(PDO::FETCH_ASSOC);
         $events = officeQuery($pdo,"SELECT e.* FROM office_location_events e JOIN attendance a ON a.id=e.attendance_id WHERE a.date=? AND event IN ('outside','returned') ORDER BY e.id",[$date])->fetchAll(PDO::FETCH_ASSOC);
-        $requests = officeQuery($pdo,'SELECT r.*,u.full_name,u.employee_id,u.department FROM office_action_requests r LEFT JOIN users u ON u.id=r.user_id WHERE requested_at>=? AND requested_at<DATE_ADD(?, INTERVAL 1 DAY) ORDER BY r.id DESC',[$date,$date])->fetchAll(PDO::FETCH_ASSOC);
+        $requests = officeQuery($pdo,'SELECT r.*,u.full_name,u.employee_id,u.department,u.designation FROM office_action_requests r LEFT JOIN users u ON u.id=r.user_id WHERE requested_at>=? AND requested_at<DATE_ADD(?, INTERVAL 1 DAY) ORDER BY r.id DESC',[$date,$date])->fetchAll(PDO::FETCH_ASSOC);
+        $sessions = [];
+        $asOf = strtotime($now);
+        foreach ($rows as $session) {
+            if (empty($session['punch_in'])) continue;
+            $incomplete = !$session['punch_out'] && $date !== substr($now, 0, 10);
+            $sessions[$session['user_id']][] = [
+                'punch_in' => $session['punch_in'],
+                'punch_out' => $session['punch_out'],
+                'worked_seconds' => $incomplete ? null : calculateAttendanceMetrics($session, $asOf)['seconds_elapsed'],
+            ];
+        }
         $attendanceByUser = array_column($rows,null,'user_id');
         $lastLocationByAttendance = array_column($events,null,'attendance_id');
         $breaksByUser = [];
@@ -54,6 +65,7 @@ try {
         }
         $workers = array_values(array_filter($workers,static fn($w)=>$w['status']==='active' || isset($attendanceByUser[$w['id']])));
         foreach ($workers as &$worker) {
+            $worker['sessions'] = $sessions[$worker['id']] ?? [];
             $record = $attendanceByUser[$worker['id']] ?? null;
             $present = $record && $record['punch_in'];
             $active = $date === date('Y-m-d') && $present && !$record['punch_out'];

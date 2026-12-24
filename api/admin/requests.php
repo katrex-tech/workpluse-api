@@ -19,14 +19,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../config/auth_check.php';
 
-// Strictly protected for HR, Super Admin, and Team Leads / Sales Heads
-$caller = requireRole(['super_admin', 'hr', 'tl', 'sales_head']);
+// Admin can read requests. action_request.php retains its narrower write policy.
+$caller = requireRole(['admin', 'super_admin', 'hr', 'tl', 'sales_head']);
 
 $filterType = $_GET['type'] ?? 'all';
 $status = strtolower(trim($_GET['status'] ?? 'pending'));
 
 try {
     $result = [
+        'can_review' => strtolower(trim($caller['role'])) !== 'admin',
         'summary' => [
             'total_pending' => 0,
             'attendance_missing_pending' => 0,
@@ -61,11 +62,11 @@ try {
 
     // 1. Shift Change Requests
     $shiftSql = "
-        SELECT scr.*, u.full_name AS employee_name, u.employee_id, u.email, u.department, u.designation,
+        SELECT scr.*, COALESCE(u.full_name, 'Former employee') AS employee_name, COALESCE(u.employee_id, CONCAT('User #', scr.user_id)) AS employee_id, u.email, u.department, u.designation,
                s_curr.name AS current_shift_name, s_curr.start_time AS curr_start, s_curr.end_time AS curr_end,
                s_req.name AS requested_shift_name, s_req.start_time AS req_start, s_req.end_time AS req_end
         FROM shift_change_requests scr
-        JOIN users u ON scr.user_id = u.id
+        LEFT JOIN users u ON scr.user_id = u.id
         JOIN shifts s_curr ON scr.current_shift_id = s_curr.id
         JOIN shifts s_req ON scr.requested_shift_id = s_req.id
     ";
@@ -106,9 +107,9 @@ try {
 
     // 2. Attendance Regularization Requests
     $attSql = "
-        SELECT arr.*, u.full_name AS employee_name, u.employee_id, u.email, u.department, u.designation
+        SELECT arr.*, COALESCE(u.full_name, 'Former employee') AS employee_name, COALESCE(u.employee_id, CONCAT('User #', arr.user_id)) AS employee_id, u.email, u.department, u.designation
         FROM attendance_regularization_requests arr
-        JOIN users u ON arr.user_id = u.id
+        LEFT JOIN users u ON arr.user_id = u.id
     ";
     if ($status !== 'all') {
         $attSql .= " WHERE arr.status = " . $pdo->quote($status);
@@ -180,7 +181,10 @@ try {
         FROM work_reports wr
         JOIN users u ON wr.user_id = u.id
     ";
-    if ($status !== 'all') {
+    // Submitted reports await review and are included in the pending badge.
+    if ($status === 'pending') {
+        $wrSql .= " WHERE wr.status IN ('pending', 'submitted')";
+    } elseif ($status !== 'all') {
         $wrSql .= " WHERE wr.status = " . $pdo->quote($status);
     }
     $wrSql .= " ORDER BY wr.id DESC";
@@ -199,7 +203,7 @@ try {
             'initials' => $getInitials($r['employee_name']),
             'report_date' => date('D, M d, Y', strtotime($r['report_date'])),
             'description' => $r['description'] ?? $r['tasks_completed'] ?? '',
-            'status' => $r['status'],
+            'status' => $r['status'] === 'submitted' ? 'pending' : $r['status'],
             'admin_remarks' => $r['admin_remarks'] ?? '',
             'created_at' => date('D, M d, Y - h:i A', strtotime($r['created_at'])),
         ];
