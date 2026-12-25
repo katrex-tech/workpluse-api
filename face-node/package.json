@@ -1,0 +1,20 @@
+{
+  "name": "workpulse-face-node",
+  "private": true,
+  "version": "1.0.0",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/recognition.test.js",
+    "build": "node check-models.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "5.3.0",
+    "multer": "2.5.0",
+    "onnxruntime-web": "1.22.0",
+    "sharp": "0.34.5"
+  }
+}

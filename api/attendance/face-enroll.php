@@ -94,7 +94,9 @@ if ($consent !== '1' && $consent !== 'true' && $consent !== true && $consent !==
 }
 
 // 4. Extract Face Image (Multipart file or Base64)
-$faceUploadDir = __DIR__ . '/../../uploads/face_photos';
+$compreFaceService = new CompreFaceService($config);
+$node = $compreFaceService->usesNode();
+$faceUploadDir = $node ? sys_get_temp_dir() : __DIR__ . '/../../uploads/face_photos';
 if (!is_dir($faceUploadDir)) {
     @mkdir($faceUploadDir, 0777, true);
 }
@@ -111,7 +113,9 @@ if ($uploadedFile && !empty($uploadedFile['tmp_name']) && is_uploaded_file($uplo
     }
     $fileName = 'face_' . $targetUserId . '_' . time() . '_' . substr(bin2hex(random_bytes(4)), 0, 8) . '.' . $ext;
     $destPath = $faceUploadDir . DIRECTORY_SEPARATOR . $fileName;
-    if (move_uploaded_file($uploadedFile['tmp_name'], $destPath)) {
+    if ($node) {
+        $tempFilePath = $uploadedFile['tmp_name'];
+    } elseif (move_uploaded_file($uploadedFile['tmp_name'], $destPath)) {
         $tempFilePath = $destPath;
         $savedRelativePath = 'uploads/face_photos/' . $fileName;
     }
@@ -123,10 +127,11 @@ if ($uploadedFile && !empty($uploadedFile['tmp_name']) && is_uploaded_file($uplo
     $decoded = base64_decode($rawBase64, true);
     if ($decoded && strlen($decoded) <= 10485760 && @getimagesizefromstring($decoded)) {
         $fileName = 'face_' . $targetUserId . '_' . time() . '_' . substr(bin2hex(random_bytes(4)), 0, 8) . '.jpg';
-        $destPath = $faceUploadDir . DIRECTORY_SEPARATOR . $fileName;
-        if (file_put_contents($destPath, $decoded) !== false) {
+        $destPath = $node ? tempnam($faceUploadDir, 'wp_face_') : $faceUploadDir . DIRECTORY_SEPARATOR . $fileName;
+        if ($node && $destPath) register_shutdown_function(static function () use ($destPath) { @unlink($destPath); });
+        if ($destPath && file_put_contents($destPath, $decoded) === strlen($decoded)) {
             $tempFilePath = $destPath;
-            $savedRelativePath = 'uploads/face_photos/' . $fileName;
+            if (!$node) $savedRelativePath = 'uploads/face_photos/' . $fileName;
         }
     }
 }
@@ -141,7 +146,6 @@ if (!$tempFilePath || !file_exists($tempFilePath)) {
 }
 
 // 5. Mandatory enrollment in the same service used for both direct punches.
-$compreFaceService = new CompreFaceService($config);
 // Stage replacements separately so a poor image or an outage keeps the existing face valid.
 $previousSubject = $targetUser['compreface_subject'] ?: $targetUser['compreface_image_id'];
 $subjectId = 'wp_' . $targetUserId . '_' . bin2hex(random_bytes(10));
@@ -149,14 +153,18 @@ $subjectId = 'wp_' . $targetUserId . '_' . bin2hex(random_bytes(10));
 try {
     $cfResult = $compreFaceService->addFace($tempFilePath, $subjectId);
 } catch (Throwable $e) {
+    error_log('Face enrollment client exception: ' . get_class($e));
     $cfResult = ['success'=>false, 'code'=>'SERVICE_UNAVAILABLE'];
 }
 if (empty($cfResult['success'])) {
     @unlink($tempFilePath);
     $code = $cfResult['code'] ?? 'ENROLLMENT_FAILED';
     $offline = in_array($code, ['SERVICE_UNAVAILABLE', 'SERVICE_NOT_CONFIGURED'], true);
+    if ($offline) error_log('Face enrollment: ' . ($compreFaceService->configurationError() ?? $code));
     sendJsonResponse(['status'=>'error','error_code'=>$code,
-        'message'=>$offline ? 'Face enrollment service is unavailable. Please try again.' : ($cfResult['error'] ?? 'Face enrollment failed.'),
+        'message'=>$offline ? ($code === 'SERVICE_NOT_CONFIGURED'
+            ? 'Face enrollment is not configured. Please contact your HR administrator.'
+            : 'Face enrollment service is temporarily unavailable. Please try again later or contact HR.') : ($cfResult['error'] ?? 'Face enrollment failed.'),
         'actionable_remedy'=>$cfResult['actionable_remedy'] ?? null, 'data'=>null], $offline ? 503 : 422);
 }
 
@@ -174,10 +182,12 @@ $faceDataJson = json_encode([
     'model_checksum' => $cfResult['model_checksum'] ?? null,
     'thumbnail_url' => $cfResult['thumbnail_url'] ?? null,
     'biometric_profile' => $biometricProfile,
-    'mode' => 'ai_vector',
+    'node_template' => $cfResult['node_template'] ?? null,
+    'mode' => $node ? 'node-v1' : 'ai_vector',
 ], JSON_UNESCAPED_SLASHES);
 
 try {
+    if ($faceDataJson === false) throw new RuntimeException('Invalid enrollment metadata');
     $updateStmt = $pdo->prepare('
         UPDATE users
         SET face_registered = 1,
@@ -216,7 +226,7 @@ try {
             'user_id' => $targetUserId,
             'face_registered' => true,
             'face_registered_at' => $now,
-            'face_image_url' => formatMediaUrl($savedRelativePath),
+            'face_image_url' => $savedRelativePath ? formatMediaUrl($savedRelativePath) : null,
             'thumbnail_url' => $cfResult['thumbnail_url'] ?? null,
         ],
     ], 200);

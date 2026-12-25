@@ -53,7 +53,9 @@ function verifyAttendanceFace(PDO $pdo, array $config, array $user, array $input
             throw new OfficeWorkflowError('FACE_IMAGE_REQUIRED', 'Capture a clear face photo and retry.', 422);
         }
         $service = new CompreFaceService($config);
-        $result = $service->verifyFace($path, (string)$subject);
+        $stored = json_decode((string)($user['face_data'] ?? ''), true);
+        $template = $stored['node_template'] ?? null;
+        $result = $service->verifyFace($path, (string)$subject, null, is_string($template) ? $template : null);
     } finally {
         if ($temporary) @unlink($temporary);
     }

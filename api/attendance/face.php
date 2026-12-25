@@ -88,7 +88,8 @@ if ($method === 'GET') {
                 'has_face_data' => (bool) $user['has_face_data'],
                 'biometric_profile' => $biometricProfile,
                 'compreface_image_id' => $user['compreface_image_id'] ?? null,
-                'compreface_enrolled' => attendanceSubject($user) !== null,
+                'compreface_enrolled' => attendanceSubject($user) !== null
+                    && $faceService->acceptsReference($decoded['node_template'] ?? null),
                 'face_verification_policy' => $faceReady ? ATTENDANCE_FACE_POLICY : null,
                 'face_consent_given' => (bool) ($user['face_consent_given'] ?? false),
                 'face_consent_at' => $user['face_consent_at'] ?? null,
